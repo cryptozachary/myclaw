@@ -5,13 +5,13 @@ import { fileURLToPath } from "url";
 export const parameters = {
   "type": "object",
   "properties": {
-    "Test URL": {
+    "url": {
       "type": "string",
       "description": "The URL of the image to be downloaded"
     }
   },
   "required": [
-    "Test URL"
+    "url"
   ]
 };
 

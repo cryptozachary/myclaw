@@ -8,7 +8,7 @@ OUTPUT_DIR = os.path.join(os.getcwd(), "output")
 
 def main():
     args = json.loads(sys.stdin.read())
-    url = args.get('Test URL')
+    url = args.get('url')
     try:
         response = requests.get(url)
         response.raise_for_status()

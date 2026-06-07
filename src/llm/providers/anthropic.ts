@@ -26,11 +26,21 @@ export const anthropicProvider: LLMProvider = {
 
     const messages = convertMessages(payload.messages.filter(m => m.role !== "system"));
 
-    const tools = payload.tools?.length ? payload.tools.map(t => ({
-      name: t.name,
-      description: t.description ?? "Skill tool",
-      input_schema: t.parameters ?? { type: "object" as const, properties: {} }
-    })) : undefined;
+    // Sanitize tool property names to Anthropic's ^[a-zA-Z0-9_.-]{1,64}$ rule.
+    // Track sanitized→original per tool so we can reverse the rename on tool_use input.
+    const renameMaps = new Map<string, Record<string, string>>();
+    const tools = payload.tools?.length ? payload.tools.map(t => {
+      const { schema, renames } = sanitizeSchema(
+        t.parameters ?? { type: "object", properties: {} },
+        t.name,
+      );
+      if (Object.keys(renames).length > 0) renameMaps.set(t.name, renames);
+      return {
+        name: t.name,
+        description: t.description ?? "Skill tool",
+        input_schema: schema,
+      };
+    }) : undefined;
 
     // Map thinking level → Anthropic extended-thinking budget (tokens).
     // Off/minimal skip thinking; higher levels allocate more budget.
@@ -56,9 +66,43 @@ export const anthropicProvider: LLMProvider = {
       signal: payload.signal,
     });
 
-    return parseResponse(res.data, getModel());
+    return parseResponse(res.data, getModel(), renameMaps);
   }
 };
+
+const PROP_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
+
+function sanitizeKey(key: string): string {
+  let s = key.replace(/[^a-zA-Z0-9_.-]/g, "_");
+  if (s.length > 64) s = s.slice(0, 64);
+  if (s.length === 0) s = "_";
+  return s;
+}
+
+function sanitizeSchema(schema: any, toolName: string): { schema: any; renames: Record<string, string> } {
+  const renames: Record<string, string> = {};
+  if (!schema || typeof schema !== "object" || !schema.properties || typeof schema.properties !== "object") {
+    return { schema, renames };
+  }
+  const newProps: Record<string, any> = {};
+  for (const [key, val] of Object.entries(schema.properties)) {
+    if (PROP_KEY_RE.test(key)) {
+      newProps[key] = val;
+    } else {
+      const sanitized = sanitizeKey(key);
+      newProps[sanitized] = val;
+      renames[sanitized] = key;
+      console.warn(`[anthropic] Tool "${toolName}" property "${key}" → "${sanitized}" (Anthropic key rule)`);
+    }
+  }
+  const newSchema = { ...schema, properties: newProps };
+  if (Array.isArray(schema.required)) {
+    newSchema.required = schema.required.map((k: string) =>
+      PROP_KEY_RE.test(k) ? k : sanitizeKey(k),
+    );
+  }
+  return { schema: newSchema, renames };
+}
 
 function convertMessages(msgs: CallPayload["messages"]): any[] {
   const result: any[] = [];
@@ -117,7 +161,7 @@ function convertMessages(msgs: CallPayload["messages"]): any[] {
   return result;
 }
 
-function parseResponse(data: any, model: string): LLMResponse {
+function parseResponse(data: any, model: string, renameMaps?: Map<string, Record<string, string>>): LLMResponse {
   const content = data.content ?? [];
   // Anthropic reports cache reads/writes separately from input_tokens, so we sum
   // them into a single `promptTokens` (total input) and track the subsets.
@@ -135,15 +179,26 @@ function parseResponse(data: any, model: string): LLMResponse {
   // Check for tool use
   const toolUseBlocks = content.filter((b: any) => b.type === "tool_use");
   if (toolUseBlocks.length > 0) {
-    // Normalize to OpenAI tool_calls format so agentLoop doesn't need to change
-    const tool_calls = toolUseBlocks.map((b: any) => ({
-      id: b.id,
-      type: "function",
-      function: {
-        name: b.name,
-        arguments: JSON.stringify(b.input ?? {})
+    // Normalize to OpenAI tool_calls format so agentLoop doesn't need to change.
+    // Reverse any property renames applied by sanitizeSchema so the skill receives
+    // the original key names it declared.
+    const tool_calls = toolUseBlocks.map((b: any) => {
+      const renames = renameMaps?.get(b.name);
+      let input = b.input ?? {};
+      if (renames && input && typeof input === "object") {
+        input = Object.fromEntries(
+          Object.entries(input).map(([k, v]) => [renames[k] ?? k, v]),
+        );
       }
-    }));
+      return {
+        id: b.id,
+        type: "function",
+        function: {
+          name: b.name,
+          arguments: JSON.stringify(input)
+        }
+      };
+    });
     return { tool_calls, text: null, usage };
   }
 
