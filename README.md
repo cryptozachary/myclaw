@@ -1,5 +1,7 @@
 # Wardyn
 
+Published by [Starchild Innovations](https://starchildinnovations.com).
+
 Wardyn is a self-hosted agent gateway exposing a WebSocket + REST control plane
 for an LLM-driven skill runtime. This README covers operations: how to boot it,
 what to configure, and how to keep it safe in production.

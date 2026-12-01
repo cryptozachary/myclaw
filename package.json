@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Self-hosted agent gateway with LLM skill runtime",
   "author": "Zach Lipscomb",
+  "license": "MIT",
   "type": "module",
   "main": "dist/electron/main.js",
   "scripts": {
