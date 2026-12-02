@@ -519,6 +519,10 @@ app.delete("/api/skill-secrets", requireAuth, (req, res) => {
   }
 });
 
+// Telegram re-sends an update until it gets a 2xx; each update_id is handled once.
+const processedTelegramUpdates = new Set<number>();
+setInterval(() => { processedTelegramUpdates.clear(); }, 3_600_000).unref();
+
 app.post('/webhook/telegram', rateLimit, async (req, res) => {
   let replyTo: string | number | undefined; // set once the sender is verified and paired
   try {
@@ -528,6 +532,11 @@ app.post('/webhook/telegram', rateLimit, async (req, res) => {
     }
     if (req.get("x-telegram-bot-api-secret-token") !== expectedSecret) {
       return res.status(401).json({ ok: false, error: "invalid telegram secret" });
+    }
+    const updateId = Number(req.body?.update_id);
+    if (Number.isFinite(updateId)) {
+      if (processedTelegramUpdates.has(updateId)) return res.json({ ok: true, duplicate: true });
+      processedTelegramUpdates.add(updateId);
     }
     const chatId = extractChatId(req.body);
     const pairing = checkPairing("telegram", String(chatId || "unknown"));
@@ -550,7 +559,11 @@ app.post('/webhook/telegram', rateLimit, async (req, res) => {
     }
     res.json(result);
   } catch (err: any) {
-    if (replyTo) { try { await sendTelegramReply(replyTo as any, chatErrorReply(err)); } catch {} }
+    if (replyTo) {
+      // The user has been told; a 2xx stops Telegram re-sending (and re-running) the update.
+      try { await sendTelegramReply(replyTo as any, chatErrorReply(err)); } catch {}
+      return res.json({ ok: false, replied: true, error: err.message });
+    }
     res.status(500).json({ ok: false, error: err.message });
   }
 });
