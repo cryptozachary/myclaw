@@ -25,7 +25,7 @@ On Windows, or to keep the secrets out of your shell history, copy `.env.example
 
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
-Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. For OpenAI you can instead run `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key` before starting. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
+Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. Or run `npm run store-key` before starting: it stores the key for `LLM_PROVIDER` (default `openai`) from `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and reads `.env`, for example `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key`. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
 
 ## Environment
 
