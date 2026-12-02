@@ -70,3 +70,6 @@ electron/node-runtime/
 
 # Electron packager output
 release/
+
+# Files that skills generate when they run
+skills/*/output/

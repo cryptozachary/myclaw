@@ -316,7 +316,7 @@ doesn't anchor cwd — it removes the need for `WorkingDirectory=`:
 ```
 $DATA_DIR/
   config/                    # providers.enc, channels.json, models.json, ...
-  secureclaw.db              # SQLite (DATA_DIR set) — or <cwd>/data/secureclaw.db in dev
+  secureclaw.db              # SQLite (DATA_DIR set) — or <cwd>/data/secureclaw.db in dev; the file keeps the project's earlier name
   logs/  sessions/  uploads/
   output/  memory/  sandbox/
   skills_pending/  backups/  hub/
@@ -352,6 +352,20 @@ npm run test:readiness    # encryption, retention, loop-guard persistence, cost 
 npm test                  # runs all three above in sequence
 npm run build && npm run smoke  # boot the compiled server and probe the contract
 ```
+
+## Data and AI services
+
+Wardyn sends nothing to Starchild Innovations. It sends data only to the services you use through it:
+
+- **Your model provider**, for every prompt. See [Model providers and fallback](#model-providers-and-fallback).
+- **Bundled skills**, which call the services they are built for:
+  - Web search: DuckDuckGo. Encyclopedia lookups: Wikipedia.
+  - Market data: CoinGecko, taapi.io, and the Fear & Greed index from alternative.me.
+  - News sentiment: the CoinDesk and Cointelegraph feeds, read directly or, if that fails, through the rss2json.com service.
+  - Image generation: OpenAI.
+  - Trading: the Hyperliquid exchange (see [Important: trading](#important-trading)).
+  - Browsing and web fetch: the pages you or the agent ask for.
+  - Email and chat: the mail server and chat apps you connect.
 
 ## Reporting a security problem
 
