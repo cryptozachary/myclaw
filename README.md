@@ -283,9 +283,9 @@ Features that matter for single-operator production use:
 - **Encryption at rest** — session message payloads (`sessions.messages` +
   `sessions.summary` in SQLite) are encrypted with AES-256-GCM. The key is
   derived per-record from `KEY_PASSPHRASE` via scrypt; ciphertext is tagged
-  with a `v1:` prefix to distinguish from legacy plaintext. When
-  `KEY_PASSPHRASE` is unset, payloads round-trip as plaintext so dev and
-  tests still work.
+  with a `v1:` prefix to distinguish from legacy plaintext. Wardyn will
+  not start without `KEY_PASSPHRASE`; only unit tests, which skip the boot
+  check, run these helpers without one.
 - **Retention** — `AUDIT_RETENTION_DAYS` and `CANVAS_RETENTION_DAYS` +
   `CANVAS_MAX_ITEMS` run on a 6-hour interval. The audit log's hash-chain
   head is re-seeded from the newest surviving row so future events chain
