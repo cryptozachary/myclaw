@@ -520,8 +520,13 @@ app.delete("/api/skill-secrets", requireAuth, (req, res) => {
 });
 
 // Telegram re-sends an update until it gets a 2xx; each update_id is handled once.
-const processedTelegramUpdates = new Set<number>();
-setInterval(() => { processedTelegramUpdates.clear(); }, 3_600_000).unref();
+// Each id is remembered for 24 hours (Telegram stops retrying well before that).
+const processedTelegramUpdates = new Map<number, number>();
+const TELEGRAM_DEDUP_MS = 24 * 3_600_000;
+setInterval(() => {
+  const cutoff = Date.now() - TELEGRAM_DEDUP_MS;
+  for (const [id, seenAt] of processedTelegramUpdates) if (seenAt < cutoff) processedTelegramUpdates.delete(id);
+}, 600_000).unref();
 
 app.post('/webhook/telegram', rateLimit, async (req, res) => {
   let replyTo: string | number | undefined; // set once the sender is verified and paired
@@ -536,7 +541,7 @@ app.post('/webhook/telegram', rateLimit, async (req, res) => {
     const updateId = Number(req.body?.update_id);
     if (Number.isFinite(updateId)) {
       if (processedTelegramUpdates.has(updateId)) return res.json({ ok: true, duplicate: true });
-      processedTelegramUpdates.add(updateId);
+      processedTelegramUpdates.set(updateId, Date.now());
     }
     const chatId = extractChatId(req.body);
     const pairing = checkPairing("telegram", String(chatId || "unknown"));
