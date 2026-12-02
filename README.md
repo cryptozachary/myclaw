@@ -15,15 +15,11 @@ git clone https://github.com/starchild-innovations/wardyn.git
 cd wardyn
 npm ci
 npm run build
-# Use your own long random values (for example: openssl rand -hex 32).
-# KEY_PASSPHRASE encrypts your stored API keys.
-API_TOKEN=<at-least-24-random-characters> \
-  KEY_PASSPHRASE=<a-long-passphrase> \
-  COOKIE_SECRET=<another-random-value> \
-  npm run start
+cp .env.example .env   # Windows: copy .env.example .env
+npm run start
 ```
 
-On Windows, or to keep the secrets out of your shell history, copy `.env.example` to `.env`, fill it in, and run `npm run start` instead.
+Before `npm run start`, set `API_TOKEN`, `KEY_PASSPHRASE` and `COOKIE_SECRET` in `.env` to long random values (`openssl rand -hex 32` prints one). Keep `KEY_PASSPHRASE` safe: it encrypts your stored API keys, so changing it later locks them.
 
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
