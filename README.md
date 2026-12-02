@@ -15,9 +15,11 @@ git clone https://github.com/starchild-innovations/wardyn.git
 cd wardyn
 npm ci
 npm run build
-API_TOKEN=dev-token-xxxxxxxxxxxxxxxxxxxxxxx \
-  KEY_PASSPHRASE=dev \
-  COOKIE_SECRET=dev-cookie-xxxxxxxxxxxxxxxxx \
+# Use your own long random values (for example: openssl rand -hex 32).
+# KEY_PASSPHRASE encrypts your stored API keys.
+API_TOKEN=<at-least-24-random-characters> \
+  KEY_PASSPHRASE=<a-long-passphrase> \
+  COOKIE_SECRET=<another-random-value> \
   npm run start
 ```
 
@@ -25,7 +27,7 @@ On Windows, or to keep the secrets out of your shell history, copy `.env.example
 
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
-Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. Or run `npm run store-key` before starting: it stores the key for `LLM_PROVIDER` (default `openai`) from `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and reads `.env`, for example `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key`. On Windows, put those values in `.env`, run `npm run store-key`, then delete the key line from `.env`: the vault keeps it encrypted, and a plain copy should not stay on disk. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
+Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. Or run `npm run store-key` before starting: it stores the key for `LLM_PROVIDER` (default `openai`) from `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and reads `.env`, for example `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=<your passphrase> npm run store-key`. On Windows, put those values in `.env`, run `npm run store-key`, then delete the key line from `.env`: the vault keeps it encrypted, and a plain copy should not stay on disk. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
 
 ## Environment
 
