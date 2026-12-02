@@ -339,7 +339,9 @@ function connectWs() {
   const params = new URLSearchParams();
   if (currentSessionId) params.set('sessionId', currentSessionId);
   const qs = params.toString();
-  const url = `ws://${location.hostname}:${location.port}/ws` + (qs ? `?${qs}` : '');
+  // wss:// on HTTPS pages (browsers block ws:// there as mixed content).
+  const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const url = `${scheme}${location.host}/ws` + (qs ? `?${qs}` : '');
   setStatus('', 'connecting...');
 
   // The token travels as a hex-encoded subprotocol, not in the URL (URLs end up in logs).

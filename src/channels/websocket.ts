@@ -164,7 +164,13 @@ export function attachWebSocket(
     const userId = "default";
 
     // Shared/durable rate limiter (SQLite-backed, per-IP key)
-    const rateKey = (req.socket.remoteAddress || "unknown") + ":" + (req.headers["x-forwarded-for"] || "");
+    // Rate-limit per client address. X-Forwarded-For is trusted only from a
+    // loopback peer (a local reverse proxy, matching TRUST_PROXY's default);
+    // otherwise a client could send a new value each time for a fresh bucket.
+    const peer = req.socket.remoteAddress || "unknown";
+    const isLoopbackPeer = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
+    const rateKey = isLoopbackPeer && forwarded.length ? forwarded[forwarded.length - 1] : peer;
     const rateState: RateState = { warned: false };
 
     // Per-connection abort controller — fires on socket close so any
