@@ -13,7 +13,7 @@ function getModel(): string {
       if (cfg.anthropic) return cfg.anthropic;
     } catch {}
   }
-  return process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
+  return process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
 }
 
 export const anthropicProvider: LLMProvider = {
@@ -42,21 +42,15 @@ export const anthropicProvider: LLMProvider = {
       };
     }) : undefined;
 
-    // Map thinking level → Anthropic extended-thinking budget (tokens).
-    // Off/minimal skip thinking; higher levels allocate more budget.
-    const thinkingMap: Record<string, number> = {
-      off: 0, minimal: 0, low: 1024, medium: 2048, high: 4096, xhigh: 8192,
-    };
-    const budget = thinkingMap[payload.thinkingLevel ?? "medium"] ?? 0;
-    const thinking = budget > 0 ? { type: "enabled", budget_tokens: budget } : undefined;
+    const model = getModel();
+    const thinkingParams = thinkingFor(model, payload.thinkingLevel ?? "medium");
 
     const res = await axios.post(API_URL, {
-      model: getModel(),
-      max_tokens: 4096 + budget,
+      model,
       system,
       messages,
       tools,
-      ...(thinking ? { thinking } : {}),
+      ...thinkingParams,
     }, {
       headers: {
         "x-api-key": apiKey,
@@ -69,6 +63,32 @@ export const anthropicProvider: LLMProvider = {
     return parseResponse(res.data, getModel(), renameMaps);
   }
 };
+
+/**
+ * Thinking settings per model. Claude 4.6 and later (every 5.x model) use
+ * adaptive thinking with an effort level; `budget_tokens` is rejected on 4.7+
+ * and 5.x, and some 5.x models cannot turn thinking off. Older models keep the
+ * fixed thinking budget. Thinking counts toward max_tokens, hence the headroom.
+ * Wardyn does not replay thinking blocks; sending none back is valid, the model
+ * just starts each turn without its earlier reasoning.
+ */
+export function thinkingFor(model: string, level: string): Record<string, unknown> {
+  const adaptive = /^claude-[a-z]+-(4-6|4-7|4-8|5)(-|$)/.test(model);
+  if (adaptive) {
+    const hasXhigh = !/^claude-[a-z]+-4-6/.test(model);
+    const effort =
+      level === "off" || level === "minimal" || level === "low" ? "low"
+      : level === "high" ? "high"
+      : level === "xhigh" ? (hasXhigh ? "xhigh" : "high")
+      : "medium";
+    return { max_tokens: 16000, thinking: { type: "adaptive" }, output_config: { effort } };
+  }
+  const budgets: Record<string, number> = { off: 0, minimal: 0, low: 1024, medium: 2048, high: 4096, xhigh: 8192 };
+  const budget = budgets[level] ?? 0;
+  return budget > 0
+    ? { max_tokens: 4096 + budget, thinking: { type: "enabled", budget_tokens: budget } }
+    : { max_tokens: 4096 };
+}
 
 const PROP_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 

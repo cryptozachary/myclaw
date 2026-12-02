@@ -50,7 +50,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `TRUST_PROXY` | no | `loopback` | Passed to `app.set('trust proxy', …)`. |
 | `BODY_LIMIT` | no | `1mb` | Request body cap. |
 | `RATE_LIMIT` | no | `30` | HTTP req/min per IP. |
-| `WS_RATE_LIMIT` | no | `20` | WebSocket msgs/min per connection. |
+| `WS_RATE_LIMIT` | no | `20` | WebSocket messages per minute per client address. Behind a reverse proxy on the same machine, the address comes from `X-Forwarded-For`; any other peer (including Docker's bridge) is counted by its own address, so clients behind it share one limit. |
 | `TELEGRAM_WEBHOOK_SECRET` | per channel | — | Required to accept `/webhook/telegram`. |
 | `DISCORD_PUBLIC_KEY` | per channel | — | Ed25519 hex; required to accept `/webhook/discord`. |
 | Slack signing secret | per channel | — | Stored in encrypted vault (`config/providers.enc`). Required for `/webhook/slack`. |

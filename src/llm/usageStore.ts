@@ -62,6 +62,12 @@ const DEFAULT_PRICES: Record<string, PriceRow> = {
 
   // ───── Anthropic Claude family (USD / 1M tokens, 5m-TTL cache writes) ─────
   // Source: https://platform.claude.com/docs/en/about-claude/pricing
+  "claude-opus-5-5":    { input: 4.00,  cachedInput: 0.20, cacheWrite: 5.00,  output: 20.00 },
+  "claude-opus-5":      { input: 5.00,  cachedInput: 0.50, cacheWrite: 6.25,  output: 25.00 },
+  "claude-sonnet-5-5":  { input: 2.00,  cachedInput: 0.10, cacheWrite: 2.50,  output: 10.00 },
+  "claude-sonnet-5":    { input: 2.00,  cachedInput: 0.20, cacheWrite: 2.50,  output: 10.00 },
+  "claude-haiku-5-5":   { input: 0.10,  cachedInput: 0.01, cacheWrite: 0.125, output: 0.50 },
+  "claude-opus-4-8":    { input: 5.00,  cachedInput: 0.50, cacheWrite: 6.25,  output: 25.00 },
   "claude-opus-4-7":    { input: 5.00,  cachedInput: 0.50, cacheWrite: 6.25,  output: 25.00 },
   "claude-opus-4-6":    { input: 5.00,  cachedInput: 0.50, cacheWrite: 6.25,  output: 25.00 },
   "claude-opus-4-5":    { input: 5.00,  cachedInput: 0.50, cacheWrite: 6.25,  output: 25.00 },

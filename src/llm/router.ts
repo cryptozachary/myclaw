@@ -49,7 +49,7 @@ export function setProviderName(name: string): void {
 
 const MODEL_DEFAULTS: Record<string, string> = {
   openai: process.env.OPENAI_MODEL || "gpt-5.4",
-  anthropic: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6",
+  anthropic: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
 };
 
 export function getModelConfig(): Record<string, string> {

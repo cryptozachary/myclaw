@@ -290,6 +290,26 @@ async function run() {
     }
   });
 
+  // ─────── Anthropic thinking settings per model ───────
+  section("Anthropic thinking settings");
+
+  await test("current models get adaptive thinking with effort; older ones a fixed budget", async () => {
+    const { thinkingFor } = await import("../src/llm/providers/anthropic.js");
+    const opus47: any = thinkingFor("claude-opus-4-7", "medium");
+    assert.deepStrictEqual(opus47.thinking, { type: "adaptive" });
+    assert.strictEqual(opus47.output_config.effort, "medium");
+    assert.strictEqual(JSON.stringify(opus47).includes("budget_tokens"), false);
+    const sonnet55: any = thinkingFor("claude-sonnet-5-5", "off");
+    assert.deepStrictEqual(sonnet55.thinking, { type: "adaptive" });
+    assert.strictEqual(sonnet55.output_config.effort, "low");
+    assert.strictEqual((thinkingFor("claude-opus-4-6", "xhigh") as any).output_config.effort, "high");
+    assert.strictEqual((thinkingFor("claude-opus-5-5", "xhigh") as any).output_config.effort, "xhigh");
+    const opus45: any = thinkingFor("claude-opus-4-5", "medium");
+    assert.deepStrictEqual(opus45.thinking, { type: "enabled", budget_tokens: 2048 });
+    assert.strictEqual(opus45.max_tokens, 4096 + 2048);
+    assert.strictEqual((thinkingFor("claude-haiku-4-5", "off") as any).thinking, undefined);
+  });
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {
