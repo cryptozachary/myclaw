@@ -262,6 +262,16 @@ async function run() {
     assert.ok(/SSRF block|no public addresses/i.test(err!.message), `unexpected message: ${err!.message}`);
   });
 
+  // ─────── missing provider key ───────
+  section("missing provider key");
+  await test("no stored key gives a Setup-page message, not a 401", async () => {
+    const { callLLM } = await import("../src/llm/router.js");
+    await assert.rejects(
+      callLLM({ messages: [{ role: "user", content: "hi" }] } as any, "", "anthropic"),
+      (e: any) => /No Anthropic key stored\. Add it on the Setup page \(\/ui\/setup\.html\)/.test(e.message),
+    );
+  });
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {

@@ -20,6 +20,14 @@ const providers: Record<string, LLMProvider> = {
 };
 
 const ENV_PROVIDER = process.env.LLM_PROVIDER || "openai";
+
+const PROVIDER_LABELS: Record<string, string> = { openai: "OpenAI", anthropic: "Anthropic", ollama: "Ollama" };
+
+/** The plain-words message for a provider with no key in the vault. */
+export function noKeyMessage(providerName: string): string {
+  const label = PROVIDER_LABELS[providerName] || providerName;
+  return `No ${label} key stored. Add it on the Setup page (/ui/setup.html), or switch the provider to Ollama.`;
+}
 const PROVIDER_CONFIG_PATH = paths.config("provider.json");
 const MODELS_CONFIG_PATH = paths.config("models.json");
 
@@ -151,20 +159,29 @@ export async function callLLM(
     );
   };
 
+  // No key for the primary provider: say so plainly instead of sending an
+  // empty key and reporting the provider's 401.
+  const missingKey = !apiKey && primaryName !== "ollama";
+
   // Try primary provider first
   try {
+    if (missingKey) {
+      const err: any = new Error(noKeyMessage(primaryName));
+      err.noKey = true;
+      throw err;
+    }
     return await trace(primaryName, false, () => provider.callLLM(payload, apiKey));
   } catch (primaryErr: any) {
     // If a specific provider was requested, don't fallback
     if (providerName) {
-      throw formatError(provider.name, primaryErr);
+      throw primaryErr.noKey ? primaryErr : formatError(provider.name, primaryErr);
     }
 
     // Build fallback list: all providers except the primary that failed
     const fallbacks = FALLBACK_ORDER.filter(name => name !== primaryName);
 
     if (fallbacks.length === 0) {
-      throw formatError(provider.name, primaryErr);
+      throw primaryErr.noKey ? primaryErr : formatError(provider.name, primaryErr);
     }
 
     const detail = primaryErr.response?.data?.error?.message
@@ -200,7 +217,14 @@ export async function callLLM(
       }
     }
 
-    // All providers failed
+    // All providers failed. A missing key is the likeliest cause: lead with it.
+    if (primaryErr.noKey) {
+      const err: any = new Error(
+        `${primaryErr.message}\nFallbacks also failed:\n${errors.slice(1).map(e => `  - ${e}`).join("\n")}`
+      );
+      err.noKey = true;
+      throw err;
+    }
     throw new Error(
       `All LLM providers failed:\n${errors.map(e => `  - ${e}`).join("\n")}`
     );
