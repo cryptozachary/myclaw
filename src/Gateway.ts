@@ -1,3 +1,6 @@
+// Load .env before any other module reads process.env at import time
+// (the LLM router, logger and rate limits read their settings when imported).
+import "dotenv/config";
 import express from "express";
 import bodyParser from "body-parser";
 import path from "path";
