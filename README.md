@@ -352,3 +352,15 @@ npm run test:readiness    # encryption, retention, loop-guard persistence, cost 
 npm test                  # runs all three above in sequence
 npm run build && npm run smoke  # boot the compiled server and probe the contract
 ```
+
+## Reporting a security problem
+
+Please report security problems privately, as described in the [security policy](https://github.com/starchild-innovations/.github/blob/main/SECURITY.md), not in a public issue.
+
+## Contributing
+
+Issues and pull requests are welcome. See the [contributing guide](https://github.com/starchild-innovations/.github/blob/main/CONTRIBUTING.md).
+
+## License
+
+MIT. Copyright (c) 2026 Starchild Innovations LLC. See [LICENSE](LICENSE).
