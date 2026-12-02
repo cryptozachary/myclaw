@@ -46,6 +46,6 @@ jobs:
       - name: Backup/restore round-trip
         run: |
           npx tsx scripts/backup.ts
-          BACKUP_DIR=$(ls -td backups/secureclaw-* | head -1)
+          BACKUP_DIR=$(ls -td backups/wardyn-* | head -1)
           echo "Restoring from $BACKUP_DIR"
           npx tsx scripts/restore.ts --from "$BACKUP_DIR" --force
