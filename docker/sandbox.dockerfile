@@ -18,6 +18,9 @@ RUN npm run build
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# Inside the container, listen on all interfaces. Publish ports on 127.0.0.1
+# (as the README's docker run does) to keep them private to the host.
+ENV HOST=0.0.0.0 ADMIN_HOST=0.0.0.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini ca-certificates && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 1001 app \

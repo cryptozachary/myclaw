@@ -43,9 +43,9 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `COOKIE_SECRET` | **prod** | — | Signs browser session cookies. |
 | `NODE_ENV` | no | `development` | Set to `production` to enable strict validation + HSTS. |
 | `PORT` | no | `3000` | Public listener port (`/health`, `/webhook/*`, `/ws`). |
-| `HOST` | no | `127.0.0.1` | Always loopback — put a reverse proxy in front for TLS. |
+| `HOST` | no | `127.0.0.1` | Address to listen on. Keep loopback and put a reverse proxy in front for TLS. The Docker image sets `0.0.0.0` inside the container; publish its ports on `127.0.0.1`. |
 | `ADMIN_PORT` | no | — | If set, `/api/*`, `/ui`, `/output` move to this listener only. |
-| `ADMIN_HOST` | no | `127.0.0.1` | Bind host for the admin listener. |
+| `ADMIN_HOST` | no | `127.0.0.1` | Bind host for the admin listener (`0.0.0.0` in the Docker image). |
 | `TRUST_PROXY` | no | `loopback` | Passed to `app.set('trust proxy', …)`. |
 | `BODY_LIMIT` | no | `1mb` | Request body cap. |
 | `RATE_LIMIT` | no | `30` | HTTP req/min per IP. |
@@ -151,7 +151,10 @@ npm run store-key
 
 ## Deploy
 
+The container runs as uid 1001, so make the mounted folders writable for it first:
+
 ```bash
+sudo mkdir -p /srv/wardyn/data /srv/wardyn/config && sudo chown -R 1001:1001 /srv/wardyn
 docker build -t wardyn -f docker/sandbox.dockerfile .
 docker run -d --name wardyn \
   -e API_TOKEN=... -e KEY_PASSPHRASE=... -e COOKIE_SECRET=... -e NODE_ENV=production \

@@ -95,7 +95,8 @@ function getProviderKey(): string {
   const provider = getProviderName();
   const keys = getKeys();
   if (provider === "ollama") return "ollama-local";
-  const key = keys[provider] ?? keys["openai"] ?? "";
+  // Only this provider's own key: never send one vendor's key to another.
+  const key = keys[provider] ?? "";
   if (!key) {
     console.warn(`[gateway] No API key found for provider "${provider}". Vault may be empty or passphrase mismatch. LLM calls will fall back to Ollama.`);
   }
