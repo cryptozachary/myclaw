@@ -49,3 +49,16 @@ jobs:
           BACKUP_DIR=$(ls -td backups/wardyn-* | head -1)
           echo "Restoring from $BACKUP_DIR"
           npx tsx scripts/restore.ts --from "$BACKUP_DIR" --force
+
+  build-windows-node24:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
