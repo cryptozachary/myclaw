@@ -77,13 +77,12 @@ function buildAllowedOrigins(): Set<string> {
 const ALLOWED_ORIGINS = buildAllowedOrigins();
 
 function isOriginAllowed(origin: string | undefined): boolean {
-  // Electron BrowserWindow loading from disk sends `file://`. The desktop
-  // app authenticates via cookie injected post-login, so it lands on this
-  // path; allow it explicitly.
+  // Only real http(s) origins on the allow-list. `null` (sandboxed iframes,
+  // file pages) is refused: a sandboxed frame on another local app would
+  // otherwise carry the cookie. The desktop app's chat loads over
+  // http://127.0.0.1:PORT, which is on the list.
   if (!origin) return false;
-  const o = origin.toLowerCase();
-  if (o === "null" || o.startsWith("file://")) return true;
-  return ALLOWED_ORIGINS.has(o);
+  return ALLOWED_ORIGINS.has(origin.toLowerCase());
 }
 
 function validateCookieSession(cookieHeader: string | undefined): boolean {

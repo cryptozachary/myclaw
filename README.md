@@ -66,7 +66,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `HEARTBEAT_STALL_FAILURES` | no | `5` | Consecutive failures after which a job is reported as stalled. |
 | `WARDYN_AUTOUPDATE` | no | on (packaged) | Set to `0` to disable Electron auto-update checks. The feed in `package.json` is a placeholder, so set `WARDYN_UPDATE_URL` or turn this off. |
 | `WARDYN_UPDATE_URL` | no | `publish` in package.json | Override the update feed URL at runtime. |
-| `WARDYN_ALLOWED_ORIGINS` | no | loopback only | Comma-separated extra Origins permitted to open cookie-auth WebSockets. Default allows `http(s)://{HOST,127.0.0.1,localhost}:{PORT,ADMIN_PORT}` plus `file://` (Electron). Token-auth WS connections bypass this check. |
+| `WARDYN_ALLOWED_ORIGINS` | no | loopback only | Comma-separated extra Origins permitted to open cookie-auth WebSockets. Default allows `http(s)://{HOST,127.0.0.1,localhost}:{PORT,ADMIN_PORT}`; `null` and `file://` origins are refused. Set it to your admin domain (for example `https://admin.your.domain`) behind a reverse proxy. Token-auth WS connections bypass this check. |
 | `WHATSAPP_ENABLED` | no | off | Set to `1` to start the WhatsApp adapter. **Read the WhatsApp note below before enabling.** |
 
 ## Model providers and fallback
@@ -138,9 +138,17 @@ server {
   server_name admin.your.domain;
   allow 10.0.0.0/8; deny all;     # or put this behind your VPN
   # ... tls ...
-  location / { proxy_pass http://127.0.0.1:3001; }
+  location / {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;   # the admin chat uses a WebSocket
+    proxy_set_header Connection "Upgrade";
+  }
 }
 ```
+
+Behind this proxy, set `WARDYN_ALLOWED_ORIGINS=https://admin.your.domain` so the admin chat's WebSocket is accepted.
+These blocks keep nginx's default `Host: 127.0.0.1:<port>`, which Wardyn already answers; you only need `ALLOWED_HOSTS` if you pass the original Host header (`proxy_set_header Host $host`). Noia's README asks for the original Host header because it compares it with the browser's Origin; Wardyn checks Origins against `WARDYN_ALLOWED_ORIGINS` instead.
 
 ## Secret bootstrap
 
