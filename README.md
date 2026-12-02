@@ -8,6 +8,8 @@ what to configure, and how to keep it safe in production.
 
 ## Quickstart (dev)
 
+Needs Node.js 22 or later (the `isolated-vm` sandbox does not build on older versions), and a key for OpenAI or Anthropic, or Ollama running on your own machine.
+
 ```bash
 npm ci
 npm run build
@@ -23,6 +25,13 @@ Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
 | Var | Required | Default | Notes |
 | --- | --- | --- | --- |
+| `LLM_PROVIDER` | no | `openai` | `openai`, `anthropic` or `ollama`. A provider chosen in Settings (`config/provider.json`) takes priority. |
+| `LLM_FALLBACK_ORDER` | no | `openai,anthropic,ollama` | Providers tried when the chosen one fails. See **Model providers and fallback** below. |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | per provider | — | Or store the key in the encrypted vault. |
+| `OLLAMA_URL` / `OLLAMA_MODEL` | no | `http://localhost:11434` / `llama3.1` | Overridden by `config/ollama.json`, which Settings writes. |
+| `HYPERLIQUID_PRIVATE_KEY` | no | — | Wallet key for the trading skill. **Read Important: trading below before setting it.** |
+| `HYPERLIQUID_ALLOW_AUTONOMOUS` | no | off | Set to `true` to let scheduled jobs trade. |
+| `HYPERLIQUID_CONFIRM_TRADES` | no | on | Set to `false` to remove the trading checks entirely, including the block on scheduled jobs. Not recommended. |
 | `API_TOKEN` | **prod** | — | ≥24 chars; used for both header auth and login. |
 | `KEY_PASSPHRASE` | **prod** | — | Decrypts the provider/key vault. |
 | `COOKIE_SECRET` | **prod** | — | Signs browser session cookies. |
@@ -48,10 +57,29 @@ Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 | `LLM_DAILY_BUDGET_USD` | no | — | If set, LLM calls are refused once the last 24h of `llm_usage` rows exceed this budget. |
 | `HEARTBEAT_STALL_FACTOR` | no | `3` | A heartbeat job is considered stalled when its last success is older than `intervalMs × this`. |
 | `HEARTBEAT_STALL_FAILURES` | no | `5` | Consecutive failures after which a job is reported as stalled. |
-| `WARDYN_AUTOUPDATE` | no | on (packaged) | Set to `0` to disable Electron auto-update checks. |
+| `WARDYN_AUTOUPDATE` | no | on (packaged) | Set to `0` to disable Electron auto-update checks. The feed in `package.json` is a placeholder, so set `WARDYN_UPDATE_URL` or turn this off. |
 | `WARDYN_UPDATE_URL` | no | `publish` in package.json | Override the update feed URL at runtime. |
 | `WARDYN_ALLOWED_ORIGINS` | no | loopback only | Comma-separated extra Origins permitted to open cookie-auth WebSockets. Default allows `http(s)://{HOST,127.0.0.1,localhost}:{PORT,ADMIN_PORT}` plus `file://` (Electron). Token-auth WS connections bypass this check. |
 | `WHATSAPP_ENABLED` | no | off | Set to `1` to start the WhatsApp adapter. **Read the WhatsApp note below before enabling.** |
+
+## Model providers and fallback
+
+Prompts go to one provider: `openai` by default, or the one set by `LLM_PROVIDER` or chosen in Settings.
+If that call fails, Wardyn tries the providers in `LLM_FALLBACK_ORDER` in turn
+(default `openai,anthropic,ollama`). It only tries a cloud provider it has a key for,
+but it always tries Ollama, which needs no key. So a prompt can reach a second provider.
+
+- To keep prompts with one provider, set `LLM_FALLBACK_ORDER` to that provider alone.
+- The bundled `config/ollama.json` points at a machine on the developer's network.
+  Set your own Ollama address and model in Settings, or delete that file to use
+  `http://localhost:11434` and `llama3.1`.
+
+## Important: trading
+
+The bundled Hyperliquid skill trades on the **live** exchange. With a wallet key in
+`HYPERLIQUID_PRIVATE_KEY`, it places real orders as soon as you ask in chat,
+with no separate confirmation step. Scheduled (heartbeat) jobs cannot trade unless you
+set `HYPERLIQUID_ALLOW_AUTONOMOUS=true`. Leave the key unset if you do not want trading.
 
 ## Auth model
 

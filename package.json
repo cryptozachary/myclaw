@@ -4,6 +4,13 @@
   "description": "Self-hosted agent gateway with LLM skill runtime",
   "author": "Starchild Innovations LLC",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starchild-innovations/wardyn.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "main": "dist/electron/main.js",
   "scripts": {
