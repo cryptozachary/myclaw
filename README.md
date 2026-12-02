@@ -21,13 +21,15 @@ API_TOKEN=dev-token-xxxxxxxxxxxxxxxxxxxxxxx \
 
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
+Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. For OpenAI you can instead run `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key` before starting. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
+
 ## Environment
 
 | Var | Required | Default | Notes |
 | --- | --- | --- | --- |
 | `LLM_PROVIDER` | no | `openai` | `openai`, `anthropic` or `ollama`. A provider chosen in Settings (`config/provider.json`) takes priority. |
 | `LLM_FALLBACK_ORDER` | no | `openai,anthropic,ollama` | Providers tried when the chosen one fails. See **Model providers and fallback** below. |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | per provider | — | Or store the key in the encrypted vault. |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | no | — | Used only when falling back to that provider. The main provider's key must be in the encrypted vault (Setup page or `npm run store-key`). |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | no | `http://localhost:11434` / `llama3.1` | Overridden by `config/ollama.json`, which Settings writes. |
 | `HYPERLIQUID_PRIVATE_KEY` | no | — | Wallet key for the trading skill. **Read Important: trading below before setting it.** |
 | `HYPERLIQUID_ALLOW_AUTONOMOUS` | no | off | Set to `true` to let scheduled jobs trade. |
