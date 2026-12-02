@@ -54,6 +54,7 @@ import { verifyDiscordSignature } from "./channels/discord.js";
 import { sqliteRateLimit } from "./security/rateLimit.js";
 import { log, requestLogger as requestLoggerMiddleware, snapshotMetrics } from "./security/logger.js";
 import { paths } from "./paths.js";
+import { hostGuard } from "./security/localGuard.js";
 dotenv.config();
 
 assertProdAuthConfig();
@@ -66,6 +67,8 @@ getDb();
 
 const app = express();
 app.set("trust proxy", process.env.TRUST_PROXY || "loopback");
+// Only answer requests addressed to this machine or ALLOWED_HOSTS (DNS rebinding).
+app.use(hostGuard());
 app.use(requestLoggerMiddleware());
 app.use(bodyParser.json({
   limit: process.env.BODY_LIMIT || "1mb",

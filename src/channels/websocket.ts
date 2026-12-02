@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket } from "ws";
+import { isHostAllowed } from "../security/localGuard.js";
 import type { Server } from "http";
 import { randomUUID, createHmac, timingSafeEqual } from "crypto";
 import { Message, Attachment, SkillMeta, OnStream } from "../types.js";
@@ -111,6 +112,10 @@ export function attachWebSocket(
   const wss = new WebSocketServer({ server, path: "/ws" });
 
   wss.on("connection", (ws, req) => {
+    if (!isHostAllowed(req.headers.host)) {
+      ws.close(4003, "host not allowed");
+      return;
+    }
     const connUrl = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
     if (apiToken) {
@@ -133,7 +138,8 @@ export function attachWebSocket(
           return;
         }
       }
-    } else if (process.env.NODE_ENV === "production") {
+    } else {
+      // No token configured: refuse (startup also refuses this).
       ws.close(4001, "unauthorized");
       return;
     }

@@ -25,7 +25,7 @@ On Windows, or to keep the secrets out of your shell history, copy `.env.example
 
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
-Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. Or run `npm run store-key` before starting: it stores the key for `LLM_PROVIDER` (default `openai`) from `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and reads `.env`, for example `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key`. On Windows, put those values in `.env` and run `npm run store-key`. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
+Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. Or run `npm run store-key` before starting: it stores the key for `LLM_PROVIDER` (default `openai`) from `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and reads `.env`, for example `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key`. On Windows, put those values in `.env`, run `npm run store-key`, then delete the key line from `.env`: the vault keeps it encrypted, and a plain copy should not stay on disk. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
 
 ## Environment
 
@@ -38,11 +38,12 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `HYPERLIQUID_PRIVATE_KEY` | no | — | Wallet key for the trading skill. **Read Important: trading below before setting it.** |
 | `HYPERLIQUID_ALLOW_AUTONOMOUS` | no | off | Set to `true` to let scheduled jobs trade. |
 | `HYPERLIQUID_CONFIRM_TRADES` | no | on | Despite the name, there is no per-trade confirmation: this switch turns on the trading gate, which blocks scheduled-job trades. Set to `false` to remove that block too. Not recommended. |
-| `API_TOKEN` | **prod** | — | ≥24 chars; used for both header auth and login. |
+| `API_TOKEN` | **yes** | — | ≥24 chars in production; used for both header auth and login. Wardyn refuses to start without it. |
 | `KEY_PASSPHRASE` | **prod** | — | Decrypts the provider/key vault. |
 | `COOKIE_SECRET` | **prod** | — | Signs browser session cookies. |
 | `NODE_ENV` | no | `development` | Set to `production` to enable strict validation + HSTS. |
 | `PORT` | no | `3000` | Public listener port (`/health`, `/webhook/*`, `/ws`). |
+| `ALLOWED_HOSTS` | no | — | Extra host names Wardyn answers to. By default it answers only `localhost`, `127.0.0.1`, `[::1]` and `HOST`. Add your domain if your reverse proxy passes the original Host header. |
 | `HOST` | no | `127.0.0.1` | Address to listen on. Keep loopback and put a reverse proxy in front for TLS. The Docker image sets `0.0.0.0` inside the container; publish its ports on `127.0.0.1`. |
 | `ADMIN_PORT` | no | — | If set, `/api/*`, `/ui`, `/output` move to this listener only. |
 | `ADMIN_HOST` | no | `127.0.0.1` | Bind host for the admin listener (`0.0.0.0` in the Docker image). |

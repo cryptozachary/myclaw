@@ -93,6 +93,10 @@ function validSessionCookie(token: string, secret: string): boolean {
 }
 
 export function assertProdAuthConfig(): void {
+  // Wardyn can run skills that send email or trade, so it never runs without a token.
+  if (!process.env.API_TOKEN) {
+    throw new Error("[startup] Refusing to boot without API_TOKEN. Set one (at least 24 characters) in .env or the environment; the desktop app sets it for you.");
+  }
   if (!isProd()) return;
   const missing: string[] = [];
   if (!process.env.API_TOKEN) missing.push("API_TOKEN");
@@ -109,8 +113,8 @@ export function assertProdAuthConfig(): void {
 export function isAuthenticated(req: Request): boolean {
   const cfg = getAuthConfig();
   if (!cfg.apiToken) {
-    // Dev-only: no token configured. Allowed only in non-prod.
-    return !isProd();
+    // No token configured: nobody is authenticated (startup also refuses this).
+    return false;
   }
   const header = req.get("x-api-token");
   if (header && safeEq(header, cfg.apiToken)) return true;
