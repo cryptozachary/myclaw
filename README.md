@@ -66,7 +66,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `HEARTBEAT_STALL_FAILURES` | no | `5` | Consecutive failures after which a job is reported as stalled. |
 | `WARDYN_AUTOUPDATE` | no | on (packaged) | Set to `0` to disable Electron auto-update checks. The feed in `package.json` is a placeholder, so set `WARDYN_UPDATE_URL` or turn this off. |
 | `WARDYN_UPDATE_URL` | no | `publish` in package.json | Override the update feed URL at runtime. |
-| `WARDYN_ALLOWED_ORIGINS` | no | loopback only | Comma-separated extra Origins permitted to open cookie-auth WebSockets. Default allows `http(s)://{HOST,127.0.0.1,localhost}:{PORT,ADMIN_PORT}`; `null` and `file://` origins are refused. Set it to your admin domain (for example `https://admin.your.domain`) behind a reverse proxy. Token-auth WS connections bypass this check. |
+| `WARDYN_ALLOWED_ORIGINS` | no | loopback only | Comma-separated extra Origins permitted to open cookie-auth WebSockets. Default allows `http(s)://{HOST,127.0.0.1,localhost}:{PORT,ADMIN_PORT}`; `null` and `file://` origins are refused. Set it to your admin domain (for example `https://admin.your.domain`) behind a reverse proxy. Token-auth WS connections bypass this check: scripts send the `x-api-token` header, and the chat page sends the token as a hex-encoded `wardyn-token.` subprotocol. A `?token=` query string is not accepted, because URLs end up in proxy logs. |
 | `WHATSAPP_ENABLED` | no | off | Set to `1` to start the WhatsApp adapter. **Read the WhatsApp note below before enabling.** |
 
 ## Model providers and fallback

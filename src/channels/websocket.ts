@@ -85,6 +85,17 @@ function isOriginAllowed(origin: string | undefined): boolean {
   return ALLOWED_ORIGINS.has(origin.toLowerCase());
 }
 
+function protocolTokenOk(header: string | string[] | undefined, apiToken: string): boolean {
+  const raw = Array.isArray(header) ? header.join(",") : header || "";
+  for (const p of raw.split(",").map(s => s.trim())) {
+    if (!p.startsWith("wardyn-token.")) continue;
+    const hex = p.slice("wardyn-token.".length);
+    if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2) return false;
+    return safeEq(Buffer.from(hex, "hex").toString("utf8"), apiToken);
+  }
+  return false;
+}
+
 function validateCookieSession(cookieHeader: string | undefined): boolean {
   const secret = process.env.COOKIE_SECRET || process.env.API_TOKEN;
   if (!secret) return false;
@@ -108,7 +119,14 @@ export function attachWebSocket(
   getApiKey: () => string,
   apiToken?: string
 ) {
-  const wss = new WebSocketServer({ server, path: "/ws" });
+  // Browsers cannot set headers on a WebSocket, so the chat page offers the
+  // token as a subprotocol, hex-encoded: ["wardyn", "wardyn-token.<hex>"].
+  // Unlike a ?token= query string, it does not end up in proxy access logs.
+  const wss = new WebSocketServer({
+    server,
+    path: "/ws",
+    handleProtocols: (protocols: Set<string>) => (protocols.has("wardyn") ? "wardyn" : false),
+  });
 
   wss.on("connection", (ws, req) => {
     if (!isHostAllowed(req.headers.host)) {
@@ -118,19 +136,17 @@ export function attachWebSocket(
     const connUrl = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
     if (apiToken) {
-      const qToken = connUrl.searchParams.get("token");
       const headerToken = (req.headers["x-api-token"] as string | undefined) || "";
       const cookieOk = validateCookieSession(req.headers.cookie);
-      const headerOk = !!headerToken && safeEq(headerToken, apiToken);
-      const queryOk = !!qToken && safeEq(qToken, apiToken);
-      if (!cookieOk && !headerOk && !queryOk) {
+      const headerOk = (!!headerToken && safeEq(headerToken, apiToken)) || protocolTokenOk(req.headers["sec-websocket-protocol"], apiToken);
+      if (!cookieOk && !headerOk) {
         ws.close(4001, "unauthorized");
         return;
       }
       // Cookie-only auth must come from an allowlisted origin to defeat
-      // cross-site WebSocket hijacking (CSWSH). Header/query token auth
+      // cross-site WebSocket hijacking (CSWSH). Header/subprotocol token auth
       // is exempt because the caller already proved knowledge of a secret.
-      if (cookieOk && !headerOk && !queryOk) {
+      if (cookieOk && !headerOk) {
         const origin = req.headers.origin as string | undefined;
         if (!isOriginAllowed(origin)) {
           ws.close(4003, "origin not allowed");

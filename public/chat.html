@@ -337,13 +337,15 @@ function connectWs() {
   if (ws) { ws.close(); ws = null; }
   const token = getToken();
   const params = new URLSearchParams();
-  if (token) params.set('token', token);
   if (currentSessionId) params.set('sessionId', currentSessionId);
   const qs = params.toString();
   const url = `ws://${location.hostname}:${location.port}/ws` + (qs ? `?${qs}` : '');
   setStatus('', 'connecting...');
 
-  ws = new WebSocket(url);
+  // The token travels as a hex-encoded subprotocol, not in the URL (URLs end up in logs).
+  const protocols = ['wardyn'];
+  if (token) protocols.push('wardyn-token.' + Array.from(new TextEncoder().encode(token), b => b.toString(16).padStart(2, '0')).join(''));
+  ws = new WebSocket(url, protocols);
 
   ws.onopen = () => {
     setStatus('connected', 'connected');
