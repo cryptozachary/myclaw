@@ -77,9 +77,15 @@ If that call fails, Wardyn tries the providers in `LLM_FALLBACK_ORDER` in turn
 but it always tries Ollama, which needs no key. So a prompt can reach a second provider.
 
 - To keep prompts with one provider, set `LLM_FALLBACK_ORDER` to that provider alone.
-- The bundled `config/ollama.json` points at a machine on the developer's network.
-  Set your own Ollama address and model in Settings, or delete that file to use
-  `http://localhost:11434` and `llama3.1`.
+- Ollama defaults to `http://localhost:11434` and `llama3.1`. Set another address or
+  model in Settings, which saves it to `config/ollama.json`.
+
+## Your settings and persona
+
+Wardyn's personal files are not tracked in git: `memory/SOUL.md` (the assistant's persona),
+`config/heartbeat.json` (scheduled jobs), `config/cron_jobs.json` and `config/ollama.json`.
+On first boot it copies `memory/SOUL.example.md` and `config/heartbeat.example.json` into place
+(every scheduled job starts switched off). Edit your copies freely; they stay on your machine.
 
 ## Important: trading
 
@@ -155,7 +161,7 @@ These blocks keep nginx's default `Host: 127.0.0.1:<port>`, which Wardyn already
 # 1. Store the provider key (encrypted under KEY_PASSPHRASE)
 npm run store-key
 # 2. Configure channel tokens via /api/channels/config (stored in providers.enc)
-# 3. Seed heartbeat jobs in config/heartbeat.json, then boot.
+# 3. Heartbeat jobs: config/heartbeat.json is created from config/heartbeat.example.json on first boot (all jobs off); edit it, then restart.
 ```
 
 ## Deploy

@@ -1152,6 +1152,18 @@ attachWebSocket(server, skills, () => getProviderKey(), API_TOKEN);
 if (adminServer) attachWebSocket(adminServer, skills, () => getProviderKey(), API_TOKEN);
 
 // Seed heartbeat jobs from JSON config on first run, then start from SQLite
+// Personal files are git-ignored; fresh installs get the shipped examples.
+function seedFromExample(target: string, example: string): void {
+  try {
+    if (!fs.existsSync(target) && fs.existsSync(example)) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(example, target);
+    }
+  } catch {}
+}
+seedFromExample(paths.memory("SOUL.md"), path.join(paths.appRoot, "memory", "SOUL.example.md"));
+seedFromExample(paths.config("heartbeat.json"), path.join(paths.appRoot, "config", "heartbeat.example.json"));
+
 const seeded = seedFromJson();
 const heartbeatJobs = loadHeartbeatConfig();
 let heartbeatCtrl: HeartbeatController | null = null;
