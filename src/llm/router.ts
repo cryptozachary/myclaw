@@ -23,6 +23,12 @@ const ENV_PROVIDER = process.env.LLM_PROVIDER || "openai";
 
 const PROVIDER_LABELS: Record<string, string> = { openai: "OpenAI", anthropic: "Anthropic", ollama: "Ollama" };
 
+/** What a chat user is told when their message could not be answered. */
+export function chatErrorReply(err: any): string {
+  if (err && err.noKey) return String(err.message).split("\n")[0];
+  return "Sorry, I couldn't answer that. The Wardyn server log has the details.";
+}
+
 /** The plain-words message for a provider with no key in the vault. */
 export function noKeyMessage(providerName: string): string {
   const label = PROVIDER_LABELS[providerName] || providerName;
@@ -184,9 +190,9 @@ export async function callLLM(
       throw primaryErr.noKey ? primaryErr : formatError(provider.name, primaryErr);
     }
 
-    const detail = primaryErr.response?.data?.error?.message
+    const detail = String(primaryErr.response?.data?.error?.message
       || primaryErr.response?.data?.error
-      || primaryErr.message;
+      || primaryErr.message).split("\n")[0].replace(/\.+$/, "");
     console.warn(
       `[router] Primary provider ${primaryName} failed: ${detail}. Trying fallbacks: ${fallbacks.join(", ")}`
     );

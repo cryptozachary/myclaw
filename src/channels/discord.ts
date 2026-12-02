@@ -1,4 +1,5 @@
 import { Client, GatewayIntentBits, Message as DiscordMessage, Partials } from "discord.js";
+import { chatErrorReply } from "../llm/router.js";
 import { loadChannelConfig } from "./channelConfig.js";
 import { Message, SkillMeta } from "../types.js";
 import { runAgentLoop } from "../orchestrator/agentLoop.js";
@@ -88,7 +89,7 @@ export function startDiscordBot(
     } catch (err: any) {
       console.error("Discord: error processing message:", err.message);
       try {
-        await msg.reply("Sorry, I encountered an error processing your message.");
+        await msg.reply(chatErrorReply(err));
       } catch {}
     }
   });

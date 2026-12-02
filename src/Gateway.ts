@@ -19,7 +19,7 @@ import { loadHeartbeatConfig, startHeartbeat, getHeartbeatHealth, type Heartbeat
 import { seedFromJson, listJobs, getJob, createJob, updateJob, deleteJob } from "./orchestrator/heartbeatStore.js";
 import { listSessions, loadSession, cleanExpiredSessions, searchSessions, setThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./orchestrator/sessionStore.js";
 import { pushCanvas, listCanvas, getCanvas, clearCanvas, pruneCanvas, type CanvasKind } from "./orchestrator/canvasStore.js";
-import { getProviderName, setProviderName, getModelConfig, setModel } from "./llm/router.js";
+import { getProviderName, setProviderName, getModelConfig, setModel, chatErrorReply } from "./llm/router.js";
 import { getUsageSummary, isBudgetExceeded } from "./llm/usageStore.js";
 import { buildSkill } from "./builder/builderAgent.js";
 import { deleteSkill, isProtected } from "./builder/skillWriter.js";
@@ -101,7 +101,7 @@ function getProviderKey(): string {
   // Only this provider's own key: never send one vendor's key to another.
   const key = keys[provider] ?? "";
   if (!key) {
-    console.warn(`[gateway] No API key found for provider "${provider}". Vault may be empty or passphrase mismatch. LLM calls will fall back to Ollama.`);
+    console.warn(`[gateway] No API key found for provider "${provider}" (the vault is empty or KEY_PASSPHRASE changed). Add one on the Setup page; until then chats are told the key is missing and other providers are tried.`);
   }
   return key;
 }
@@ -520,6 +520,7 @@ app.delete("/api/skill-secrets", requireAuth, (req, res) => {
 });
 
 app.post('/webhook/telegram', rateLimit, async (req, res) => {
+  let replyTo: string | number | undefined; // set once the sender is verified and paired
   try {
     const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
     if (!expectedSecret) {
@@ -537,6 +538,7 @@ app.post('/webhook/telegram', rateLimit, async (req, res) => {
       return res.json({ ok: true, pairing: "required" });
     }
     const msg = normalizeTelegram(req.body);
+    replyTo = chatId || undefined;
     const key = getProviderKey();
     const result = await runAgentLoop(msg, skills, key, {
       sessionId: `telegram:${chatId}`
@@ -548,10 +550,12 @@ app.post('/webhook/telegram', rateLimit, async (req, res) => {
     }
     res.json(result);
   } catch (err: any) {
+    if (replyTo) { try { await sendTelegramReply(replyTo as any, chatErrorReply(err)); } catch {} }
     res.status(500).json({ ok: false, error: err.message });
   }
 });
 app.post('/webhook/discord', rateLimit, async (req, res) => {
+  let replyTo: string | undefined; // set once the sender is verified and paired
   try {
     const publicKey = process.env.DISCORD_PUBLIC_KEY;
     if (!publicKey) {
@@ -572,6 +576,7 @@ app.post('/webhook/discord', rateLimit, async (req, res) => {
       return res.json({ ok: true, pairing: "required" });
     }
     const msg = normalizeDiscord(req.body);
+    replyTo = channelId || undefined;
     const key = getProviderKey();
     const result = await runAgentLoop(msg, skills, key, {
       sessionId: `discord:${channelId}`
@@ -583,6 +588,7 @@ app.post('/webhook/discord', rateLimit, async (req, res) => {
     }
     res.json(result);
   } catch (err: any) {
+    if (replyTo) { try { await sendDiscordReply(replyTo, chatErrorReply(err)); } catch {} }
     res.status(500).json({ ok: false, error: err.message });
   }
 });
@@ -627,6 +633,7 @@ app.post('/webhook/slack', rateLimit, async (req, res) => {
   }
   if (eventId) processedSlackEvents.add(eventId);
 
+  let replyTo: string | undefined; // set once the sender is paired
   try {
     const channelId = extractSlackChannelId(req.body);
     const userId = req.body.event?.user ?? "unknown";
@@ -639,6 +646,7 @@ app.post('/webhook/slack', rateLimit, async (req, res) => {
       return res.json({ ok: true, pairing: "required" });
     }
     const msg = normalizeSlack(req.body);
+    replyTo = channelId || undefined;
     const key = getProviderKey();
     const result = await runAgentLoop(msg, skills, key, {
       sessionId: `slack:${pairKey}`
@@ -648,6 +656,7 @@ app.post('/webhook/slack', rateLimit, async (req, res) => {
     }
     res.json(result);
   } catch (err: any) {
+    if (replyTo) { try { await sendSlackReply(replyTo, chatErrorReply(err)); } catch {} }
     res.status(500).json({ ok: false, error: err.message });
   }
 });

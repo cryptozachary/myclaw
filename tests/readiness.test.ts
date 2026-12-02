@@ -272,6 +272,14 @@ async function run() {
     );
   });
 
+  await test("chat users are told about a missing key, and nothing internal otherwise", async () => {
+    const { chatErrorReply, noKeyMessage } = await import("../src/llm/router.js");
+    const noKey: any = new Error(noKeyMessage("anthropic") + "\nFallbacks also failed:\n  - ollama: ECONNREFUSED");
+    noKey.noKey = true;
+    assert.strictEqual(chatErrorReply(noKey), noKeyMessage("anthropic"));
+    assert.ok(!/ECONNREFUSED|sk-/.test(chatErrorReply(new Error("ECONNREFUSED 127.0.0.1:11434"))));
+  });
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {

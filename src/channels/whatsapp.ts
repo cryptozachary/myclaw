@@ -8,6 +8,7 @@
  * Messages go through the same agent loop as the other channels. DM sender
  * pairing is enforced by the pairingGuard.
  */
+import { chatErrorReply } from "../llm/router.js";
 import path from "path";
 import { mkdirSync } from "fs";
 import { runAgentLoop } from "../orchestrator/agentLoop.js";
@@ -114,9 +115,16 @@ export async function startWhatsapp(
           ts: Date.now(),
         };
 
-        const result = await runAgentLoop(msg, skills, getProviderKey(), {
-          sessionId: `whatsapp:${jid}`,
-        });
+        let result;
+        try {
+          result = await runAgentLoop(msg, skills, getProviderKey(), {
+            sessionId: `whatsapp:${jid}`,
+          });
+        } catch (err: any) {
+          console.error(`[whatsapp] handler error: ${err.message}`);
+          try { await sock.sendMessage(jid, { text: chatErrorReply(err) }); } catch {}
+          continue;
+        }
         if (result.final) {
           await sock.sendMessage(jid, { text: result.final });
         }
