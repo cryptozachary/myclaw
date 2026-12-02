@@ -32,6 +32,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | Var | Required | Default | Notes |
 | --- | --- | --- | --- |
 | `LLM_PROVIDER` | no | `openai` | `openai`, `anthropic` or `ollama`. A provider chosen in Settings (`config/provider.json`) takes priority. |
+| `ANTHROPIC_MODEL` / `OPENAI_MODEL` | no | `claude-sonnet-5-5` / `gpt-5.4` | Model for each provider. The Setup page's choice (`config/models.json`) takes priority. Claude 4.6 and later use adaptive thinking, which counts toward the reply's token limit. |
 | `LLM_FALLBACK_ORDER` | no | `openai,anthropic,ollama` | Providers tried when the chosen one fails. See **Model providers and fallback** below. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | no | — | Read by `npm run store-key`, and used directly only when falling back to that provider. The main provider's key must be in the encrypted vault (Setup page or `npm run store-key`). |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | no | `http://localhost:11434` / `llama3.1` | Overridden by `config/ollama.json`, which Settings writes. |

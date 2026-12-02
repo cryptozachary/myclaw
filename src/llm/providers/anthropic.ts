@@ -81,7 +81,8 @@ export function thinkingFor(model: string, level: string): Record<string, unknow
       : level === "high" ? "high"
       : level === "xhigh" ? (hasXhigh ? "xhigh" : "high")
       : "medium";
-    return { max_tokens: 16000, thinking: { type: "adaptive" }, output_config: { effort } };
+    // More thinking at xhigh needs more room; 32000 stays within a non-streaming request.
+    return { max_tokens: effort === "xhigh" ? 32000 : 16000, thinking: { type: "adaptive" }, output_config: { effort } };
   }
   const budgets: Record<string, number> = { off: 0, minimal: 0, low: 1024, medium: 2048, high: 4096, xhigh: 8192 };
   const budget = budgets[level] ?? 0;
@@ -220,6 +221,12 @@ function parseResponse(data: any, model: string, renameMaps?: Map<string, Record
       };
     });
     return { tool_calls, text: null, usage };
+  }
+
+  // Current Claude models can decline a request (stop_reason "refusal"), often
+  // with no text; say so plainly instead of returning an empty reply.
+  if (data.stop_reason === "refusal") {
+    return { tool_calls: null, text: "The model declined this request.", usage };
   }
 
   // Extract text

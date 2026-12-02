@@ -304,6 +304,7 @@ async function run() {
     assert.strictEqual(sonnet55.output_config.effort, "low");
     assert.strictEqual((thinkingFor("claude-opus-4-6", "xhigh") as any).output_config.effort, "high");
     assert.strictEqual((thinkingFor("claude-opus-5-5", "xhigh") as any).output_config.effort, "xhigh");
+    assert.strictEqual((thinkingFor("claude-opus-5-5", "xhigh") as any).max_tokens, 32000);
     const opus45: any = thinkingFor("claude-opus-4-5", "medium");
     assert.deepStrictEqual(opus45.thinking, { type: "enabled", budget_tokens: 2048 });
     assert.strictEqual(opus45.max_tokens, 4096 + 2048);
