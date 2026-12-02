@@ -11,6 +11,8 @@ what to configure, and how to keep it safe in production.
 Needs Node.js 22 or later (the `isolated-vm` sandbox does not build on older versions), and a key for OpenAI or Anthropic, or Ollama running on your own machine.
 
 ```bash
+git clone https://github.com/starchild-innovations/wardyn.git
+cd wardyn
 npm ci
 npm run build
 API_TOKEN=dev-token-xxxxxxxxxxxxxxxxxxxxxxx \
