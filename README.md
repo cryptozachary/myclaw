@@ -19,6 +19,8 @@ API_TOKEN=dev-token-xxxxxxxxxxxxxxxxxxxxxxx \
   npm run start
 ```
 
+On Windows, or to keep the secrets out of your shell history, copy `.env.example` to `.env`, fill it in, and run `npm run start` instead.
+
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
 Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. For OpenAI you can instead run `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=dev npm run store-key` before starting. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
@@ -33,7 +35,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `OLLAMA_URL` / `OLLAMA_MODEL` | no | `http://localhost:11434` / `llama3.1` | Overridden by `config/ollama.json`, which Settings writes. |
 | `HYPERLIQUID_PRIVATE_KEY` | no | — | Wallet key for the trading skill. **Read Important: trading below before setting it.** |
 | `HYPERLIQUID_ALLOW_AUTONOMOUS` | no | off | Set to `true` to let scheduled jobs trade. |
-| `HYPERLIQUID_CONFIRM_TRADES` | no | on | Set to `false` to remove the trading checks entirely, including the block on scheduled jobs. Not recommended. |
+| `HYPERLIQUID_CONFIRM_TRADES` | no | on | Despite the name, there is no per-trade confirmation: this switch turns on the trading gate, which blocks scheduled-job trades. Set to `false` to remove that block too. Not recommended. |
 | `API_TOKEN` | **prod** | — | ≥24 chars; used for both header auth and login. |
 | `KEY_PASSPHRASE` | **prod** | — | Decrypts the provider/key vault. |
 | `COOKIE_SECRET` | **prod** | — | Signs browser session cookies. |

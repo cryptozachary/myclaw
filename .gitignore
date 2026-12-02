@@ -13,6 +13,7 @@ dist/
 # Env / secrets
 .env
 .env.*
+!.env.example
 config/providers.enc
 config/skill-secrets.json
 config/channels.json
