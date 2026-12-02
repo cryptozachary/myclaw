@@ -38,9 +38,9 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `HYPERLIQUID_PRIVATE_KEY` | no | — | Wallet key for the trading skill. **Read Important: trading below before setting it.** |
 | `HYPERLIQUID_ALLOW_AUTONOMOUS` | no | off | Set to `true` to let scheduled jobs trade. |
 | `HYPERLIQUID_CONFIRM_TRADES` | no | on | Despite the name, there is no per-trade confirmation: this switch turns on the trading gate, which blocks scheduled-job trades. Set to `false` to remove that block too. Not recommended. |
-| `API_TOKEN` | **yes** | — | ≥24 chars in production; used for both header auth and login. Wardyn refuses to start without it. |
-| `KEY_PASSPHRASE` | **prod** | — | Decrypts the provider/key vault. |
-| `COOKIE_SECRET` | **prod** | — | Signs browser session cookies. |
+| `API_TOKEN` | **yes** | — | At least 24 characters; used for both header auth and login. Wardyn refuses to start without it. |
+| `KEY_PASSPHRASE` | **yes** | — | Decrypts the provider/key vault. |
+| `COOKIE_SECRET` | **yes** | — | Signs browser session cookies. |
 | `NODE_ENV` | no | `development` | Set to `production` to enable strict validation + HSTS. |
 | `PORT` | no | `3000` | Public listener port (`/health`, `/webhook/*`, `/ws`). |
 | `ALLOWED_HOSTS` | no | — | Extra host names Wardyn answers to. By default it answers only `localhost`, `127.0.0.1`, `[::1]` and `HOST`. Add your domain if your reverse proxy passes the original Host header, and add the tunnel's host name when testing webhooks through ngrok or cloudflared (they pass their own host name). |
@@ -98,9 +98,8 @@ Two callers are supported:
    Mutating requests (POST/PUT/DELETE) must echo the CSRF cookie back as
    `x-csrf-token`. Logout is `POST /api/auth/logout`.
 
-Boot always aborts without `API_TOKEN`. In production it also aborts if
-`KEY_PASSPHRASE` or `COOKIE_SECRET` is missing, or if `API_TOKEN` is shorter
-than 24 characters.
+Boot always aborts if `API_TOKEN`, `KEY_PASSPHRASE` or `COOKIE_SECRET` is
+missing, or if `API_TOKEN` is shorter than 24 characters.
 
 ## Surface split
 

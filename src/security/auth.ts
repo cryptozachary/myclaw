@@ -93,20 +93,17 @@ function validSessionCookie(token: string, secret: string): boolean {
 }
 
 export function assertProdAuthConfig(): void {
-  // Wardyn can run skills that send email or trade, so it never runs without a token.
-  if (!process.env.API_TOKEN) {
-    throw new Error("[startup] Refusing to boot without API_TOKEN. Set one (at least 24 characters) in .env or the environment; the desktop app sets it for you.");
-  }
-  if (!isProd()) return;
+  // Wardyn can run skills that send email or trade, so it never runs without
+  // its three secrets, in any environment. The desktop app generates them.
   const missing: string[] = [];
   if (!process.env.API_TOKEN) missing.push("API_TOKEN");
   if (!process.env.KEY_PASSPHRASE) missing.push("KEY_PASSPHRASE");
   if (!process.env.COOKIE_SECRET) missing.push("COOKIE_SECRET");
   if (missing.length) {
-    throw new Error(`[startup] Refusing to boot in production with missing env: ${missing.join(", ")}`);
+    throw new Error(`[startup] Refusing to boot without ${missing.join(", ")}. Set them in .env or the environment (see .env.example); the desktop app sets them for you.`);
   }
-  if (process.env.API_TOKEN && process.env.API_TOKEN.length < 24) {
-    throw new Error("[startup] API_TOKEN must be at least 24 characters in production");
+  if (process.env.API_TOKEN!.length < 24) {
+    throw new Error("[startup] API_TOKEN must be at least 24 characters");
   }
 }
 

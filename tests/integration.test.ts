@@ -258,6 +258,38 @@ async function run() {
     assert.strictEqual(checkRateLimit("test", key, 60_000, 3), false);
   });
 
+  // ─────── WebSocket origin check (cookie sessions) ───────
+  section("WebSocket origin check");
+
+  await test("cookie WS: own origin stays open; null, file:// and other sites close 4003", async () => {
+    const srv = http.createServer();
+    await new Promise<void>(r => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as any).port;
+    process.env.PORT = String(port); // the origin allow-list is built from PORT at import
+    const { attachWebSocket } = await import("../src/channels/websocket.js");
+    attachWebSocket(srv, [], () => "", process.env.API_TOKEN);
+    const { WebSocket } = await import("ws");
+    const exp = Date.now() + 60_000;
+    const nonce = "integrationnonce";
+    const sig = createHmac("sha256", process.env.COOKIE_SECRET!).update(`${exp}.${nonce}`).digest("hex");
+    const cookie = `wardyn_auth=${exp}.${nonce}.${sig}`;
+    const outcome = (origin: string) => new Promise<string | number>(resolve => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { cookie }, origin });
+      let done = false;
+      const timer = setTimeout(() => { if (!done) { done = true; ws.close(); resolve("open"); } }, 800);
+      ws.on("close", code => { if (!done) { done = true; clearTimeout(timer); resolve(code); } });
+      ws.on("error", () => {});
+    });
+    try {
+      assert.strictEqual(await outcome(`http://127.0.0.1:${port}`), "open");
+      for (const o of ["null", "file://", "https://evil.example"]) {
+        assert.strictEqual(await outcome(o), 4003, `origin ${o} should be refused`);
+      }
+    } finally {
+      srv.close();
+    }
+  });
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {
