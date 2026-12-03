@@ -52,16 +52,22 @@
       {
         "from": "skills",
         "to": "skills",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": "electron/node-runtime",
         "to": "node-runtime",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "icon": "electron/assets/icon.ico",
       "signAndEditExecutable": false
     },
@@ -73,12 +79,16 @@
       "installerHeaderIcon": "electron/assets/icon.ico"
     },
     "mac": {
-      "target": ["dmg"],
+      "target": [
+        "dmg"
+      ],
       "icon": "electron/assets/icon.png",
       "category": "public.app-category.productivity"
     },
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "icon": "electron/assets/icon.png",
       "category": "Utility"
     },
@@ -103,17 +113,17 @@
     "isolated-vm": "^6.1.2",
     "mammoth": "^1.12.0",
     "multer": "^2.1.1",
-    "nodemailer": "^8.0.2",
+    "nodemailer": "^10.6.3",
     "pdf-parse": "^2.4.5",
     "playwright": "^1.58.2",
     "typescript": "^5.6.3",
-    "ws": "^8.19.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/express": "^4.17.21",
     "@types/node": "^22.0.0",
-    "@types/nodemailer": "^7.0.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/ws": "^8.18.1",
     "electron": "^32.3.3",
     "electron-builder": "^26.8.1",
@@ -122,5 +132,9 @@
   },
   "optionalDependencies": {
     "electron-updater": "^6.3.9"
+  },
+  "overrides": {
+    "ws": "$ws",
+    "qs": "^6.16.2"
   }
 }

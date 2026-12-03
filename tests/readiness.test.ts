@@ -280,6 +280,21 @@ async function run() {
     assert.ok(!/ECONNREFUSED|sk-/.test(chatErrorReply(new Error("ECONNREFUSED 127.0.0.1:11434"))));
   });
 
+  await test("Ollama: a missing model and a stopped server are explained", async () => {
+    const http = await import("http");
+    const srv = http.createServer((_q, r) => { r.writeHead(404, { "content-type": "application/json" }); r.end('{"error":"model not found"}'); });
+    await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", () => ok()));
+    const port = (srv.address() as any).port;
+    process.env.OLLAMA_URL = `http://127.0.0.1:${port}`;
+    process.env.OLLAMA_MODEL = "llama3.1";
+    const { ollamaProvider } = await import("../src/llm/providers/ollama.js");
+    await assert.rejects(ollamaProvider.callLLM({ messages: [{ role: "user", content: "hi" }] } as any, ""), /ollama pull llama3\.1/);
+    srv.close();
+    process.env.OLLAMA_URL = "http://127.0.0.1:1";
+    await assert.rejects(ollamaProvider.callLLM({ messages: [{ role: "user", content: "hi" }] } as any, ""), /Ollama is not running/);
+    delete process.env.OLLAMA_URL; delete process.env.OLLAMA_MODEL;
+  });
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {

@@ -1098,7 +1098,8 @@ function lastHeartbeatRun(): { ts: number; job: string; success: boolean } | nul
 function loadedProviders(): string[] {
   try {
     const keys = getKeys();
-    return Object.keys(keys).filter(k => !!keys[k]);
+    // Internal vault entries ("_signing:private") are not providers.
+    return Object.keys(keys).filter(k => !!keys[k] && !k.startsWith("_"));
   } catch { return []; }
 }
 

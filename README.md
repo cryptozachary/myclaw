@@ -20,7 +20,7 @@ cp .env.example .env   # Windows: copy .env.example .env
 npm run start
 ```
 
-Set `API_TOKEN`, `KEY_PASSPHRASE` and `COOKIE_SECRET` in `.env` to long random values (`openssl rand -hex 32` prints one). Keep `KEY_PASSPHRASE` safe: it encrypts your stored API keys, so changing it later locks them.
+Set `API_TOKEN`, `KEY_PASSPHRASE` and `COOKIE_SECRET` in `.env` to long random values (`openssl rand -hex 32` prints one; on Windows, where `openssl` is usually missing, use `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). Keep `KEY_PASSPHRASE` safe: it encrypts your stored API keys, so changing it later locks them.
 
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
@@ -77,7 +77,8 @@ If that call fails, Wardyn tries the providers in `LLM_FALLBACK_ORDER` in turn
 but it always tries Ollama, which needs no key. So a prompt can reach a second provider.
 
 - To keep prompts with one provider, set `LLM_FALLBACK_ORDER` to that provider alone.
-- Ollama defaults to `http://localhost:11434` and `llama3.1`. Set another address or
+- Ollama defaults to `http://localhost:11434` and `llama3.1`. Download the model once with
+  `ollama pull llama3.1` (or pick a model you already have). Set another address or
   model in Settings, which saves it to `config/ollama.json`.
 
 ## Your settings and persona
@@ -165,6 +166,8 @@ npm run store-key
 ```
 
 ## Deploy
+
+These steps are for a Linux server. On Windows or macOS, run Wardyn with Node as in the Quickstart.
 
 The container runs as uid 1001, so make the mounted folders writable for it first:
 

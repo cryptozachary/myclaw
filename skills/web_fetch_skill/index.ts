@@ -248,7 +248,7 @@ export async function execute(args: any): Promise<string> {
       retries,
     );
 
-    const contentType = res.headers["content-type"] || "unknown";
+    const contentType = String(res.headers["content-type"] || "unknown");
     let responseBody = typeof res.data === "string" ? res.data : JSON.stringify(res.data, null, 2);
     const rawBytes = Buffer.byteLength(responseBody, "utf8");
 

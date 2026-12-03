@@ -39,7 +39,16 @@ export const ollamaProvider: LLMProvider = {
           parameters: t.parameters ?? { type: "object", properties: {}, additionalProperties: true }
         }
       })) : undefined
-    }, { timeout: 120_000, signal: payload.signal });
+    }, { timeout: 120_000, signal: payload.signal }).catch((err: any) => {
+      // Plain words for the two usual first-run problems.
+      if (err?.response?.status === 404) {
+        throw new Error(`Ollama has no model "${model}". Run \`ollama pull ${model}\`, or pick an installed model in Settings.`);
+      }
+      if (err?.code === "ECONNREFUSED") {
+        throw new Error(`Ollama is not running at ${url}. Start Ollama, or choose another provider in Settings.`);
+      }
+      throw err;
+    });
 
     const choice = res.data.choices[0].message;
     if (choice.tool_calls?.length) {
