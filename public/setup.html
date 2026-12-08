@@ -69,7 +69,7 @@
     <section>
       <h2>Gateway Token</h2>
       <label>API Token (x-api-token header)</label>
-      <input id="apiToken" type="password" placeholder="leave blank if not configured on server" />
+      <input id="apiToken" type="password" placeholder="not needed while you are signed in" />
     </section>
 
     <section>
@@ -321,6 +321,7 @@ document.getElementById('setProviderBtn').onclick = async () => {
       msg.textContent = `Active provider switched to: ${j.provider}`;
       msg.className = 'msg ok';
       fetchProvider(); // refresh the badge in status bar
+      loadHealth();    // and the Active Provider card under System Health
     } else {
       msg.textContent = 'Error: ' + j.error;
       msg.className = 'msg err';

@@ -22,6 +22,8 @@ npm run start
 
 Set `API_TOKEN`, `KEY_PASSPHRASE` and `COOKIE_SECRET` in `.env` to long random values (`openssl rand -hex 32` prints one; on Windows, where `openssl` is usually missing, use `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). Keep `KEY_PASSPHRASE` safe: it encrypts your stored API keys, so changing it later locks them.
 
+`npm ci` ends with a count of known vulnerabilities. They are in development-only packages: Electron and the tools that package the desktop app, plus the script runner used for tests. The packages the gateway runs on have none: `npm audit --omit=dev` reports 0.
+
 Open `http://127.0.0.1:3000/login` and sign in with the `API_TOKEN`.
 
 Then add your model provider's key on the **Setup** page (`/ui/setup.html`), using the same `KEY_PASSPHRASE`. It is stored encrypted in `config/providers.enc`. Or run `npm run store-key` before starting: it stores the key for `LLM_PROVIDER` (default `openai`) from `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and reads `.env`, for example `OPENAI_API_KEY=sk-... KEY_PASSPHRASE=<your passphrase> npm run store-key`. On Windows, put those values in `.env`, run `npm run store-key`, then delete the key line from `.env`: the vault keeps it encrypted, and a plain copy should not stay on disk. Wardyn reads the main provider's key only from this vault; without one, chat falls back to Ollama (see [Model providers and fallback](#model-providers-and-fallback)).
@@ -210,6 +212,12 @@ npm ci            # installs electron as a dev-dep
 npm run build     # compiles TS + copies electron assets to dist/
 npm run electron  # launches the desktop app
 ```
+
+If you have already stored a provider key in this folder (the Quickstart
+above), `npm run electron` finds that vault and skips the setup window: it
+opens the unlock window, and the passphrase it wants is the `KEY_PASSPHRASE`
+from your `.env`. The desktop app then makes its own API token and keeps it
+in the OS keychain.
 
 ### First launch
 

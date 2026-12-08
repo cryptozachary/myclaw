@@ -38,6 +38,7 @@ import { assertCodeSafe } from "./security/astAnalyzer.js";
 import { upload, fileToAttachment, cleanExpiredUploads, UPLOADS_DIR } from "./uploads/uploadHandler.js";
 import { createServer } from "http";
 import { getDb, closeDb } from "./db.js";
+import { loginAssets } from "./security/loginAssets.js";
 import dotenv from "dotenv";
 import os from "os";
 import {
@@ -175,6 +176,8 @@ app.post("/api/auth/logout", (_req, res) => {
   res.json({ ok: true });
 });
 
+// The sign-in page's own stylesheet, logo and icon, which it needs before sign-in.
+app.use("/ui", loginAssets(path.join(APP_ROOT, "public")));
 // Serve static UI with path traversal protection (auth-gated)
 app.use("/ui", authForBrowser, ...safeStatic(path.join(APP_ROOT, "public")));
 app.get("/chat", authForBrowser, (_req, res) => res.sendFile(path.join(APP_ROOT, "public", "chat.html")));

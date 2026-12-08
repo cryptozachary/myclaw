@@ -2,8 +2,6 @@
    Wardyn — Design System
    ────────────────────────────────────────── */
 
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
 :root {
   --bg:         #0a0f1a;
   --surface:    #111827;
@@ -19,6 +17,7 @@
   --success:    #22c55e;
   --warning:    #eab308;
   --danger:     #ef4444;
+  /* JetBrains Mono is used when it is installed; nothing is fetched from another site. */
   --mono:       'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --sans:       -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }

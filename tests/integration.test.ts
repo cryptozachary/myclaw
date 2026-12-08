@@ -311,6 +311,56 @@ async function run() {
     assert.strictEqual((thinkingFor("claude-haiku-4-5", "off") as any).thinking, undefined);
   });
 
+  // ─────── sign-in page assets ───────
+  section("Sign-in page assets");
+
+  {
+    const { readFileSync } = await import("fs");
+    const { loginAssets, LOGIN_ASSET_PATHS } = await import("../src/security/loginAssets.js");
+    const { authForBrowser } = await import("../src/security/auth.js");
+    const { safeStatic } = await import("../src/security/pathGuard.js");
+    const publicDir = path.join(process.cwd(), "public");
+
+    const uiApp = express();
+    uiApp.use("/ui", loginAssets(publicDir));
+    uiApp.use("/ui", authForBrowser, ...safeStatic(publicDir));
+
+    await withServer(uiApp, async (port) => {
+      await test("the sign-in page's stylesheet, logo and icon load before sign-in", async () => {
+        const css = await req(port, "GET", "/ui/styles.css");
+        assert.strictEqual(css.status, 200);
+        assert.match(String(css.headers["content-type"]), /^text\/css/);
+        for (const asset of ["/ui/assets/logo-full.png", "/ui/assets/favicon.png"]) {
+          const r = await req(port, "GET", asset);
+          assert.strictEqual(r.status, 200, asset);
+          assert.strictEqual(r.headers["content-type"], "image/png", asset);
+        }
+      });
+
+      await test("everything else under /ui still needs sign-in", async () => {
+        for (const gated of ["/ui/hub.html", "/ui/setup.html", "/ui/login.html", "/ui/assets/logo-icon.png",
+          "/ui/assets/../hub.html", "/ui/styles.css/../hub.html", "/ui/assets/logo-full.png/..%2f..%2fhub.html", "/ui/"]) {
+          const r = await req(port, "GET", gated);
+          assert.strictEqual(r.status, 401, gated);
+        }
+        const post = await req(port, "POST", "/ui/styles.css", { body: {} });
+        assert.strictEqual(post.status, 401);
+      });
+    });
+
+    await test("login.html asks for no /ui file outside the pre-sign-in list", async () => {
+      const html = readFileSync(path.join(publicDir, "login.html"), "utf8");
+      const asked = [...html.matchAll(/(?:href|src)="\/ui(\/[^"?#]+)"/g)].map(m => m[1]);
+      assert.ok(asked.length >= 3, "login.html references its stylesheet, logo and icon");
+      for (const p of asked) assert.ok(LOGIN_ASSET_PATHS.includes(p), `${p} is not served before sign-in`);
+    });
+
+    await test("the stylesheet loads nothing from another site", async () => {
+      const css = readFileSync(path.join(publicDir, "styles.css"), "utf8");
+      assert.strictEqual(/@import|url\(\s*['"]?https?:/.test(css), false);
+    });
+  }
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {
