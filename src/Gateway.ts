@@ -24,7 +24,7 @@ import { getUsageSummary, isBudgetExceeded } from "./llm/usageStore.js";
 import { buildSkill } from "./builder/builderAgent.js";
 import { deleteSkill, isProtected } from "./builder/skillWriter.js";
 import { auditLogger } from "./security/auditLog.js";
-import { exportSkill, importSkill, importFromUrl, listPackages, getPackage, deletePackage } from "./hub/hubManager.js";
+import { exportSkill, importSkill, importFromUrl, fetchPackage, queueImportForApproval, listPackages, getPackage, deletePackage } from "./hub/hubManager.js";
 import { getMaskedSecrets, setSkillSecret, deleteSkillSecret, initSkillSecrets, migrateLegacySecrets } from "./security/skillSecrets.js";
 import { getPublicKey, ensureKeypair } from "./security/skillSigning.js";
 import { getLoopGuardStats } from "./security/loopGuard.js";
@@ -56,6 +56,7 @@ import { sqliteRateLimit } from "./security/rateLimit.js";
 import { log, requestLogger as requestLoggerMiddleware, snapshotMetrics } from "./security/logger.js";
 import { paths } from "./paths.js";
 import { hostGuard } from "./security/localGuard.js";
+import { jsonErrorHandler } from "./security/httpErrors.js";
 dotenv.config();
 
 assertProdAuthConfig();
@@ -153,6 +154,12 @@ app.use((req, res, next) => {
 
 // --- Auth routes (must precede gated routes) ---
 app.get("/login", (_req, res) => res.sendFile(path.join(APP_ROOT, "public", "login.html")));
+// The bare address goes to the app when signed in, otherwise to the sign-in
+// page. With a separate admin port, only that port has these pages.
+app.get("/", (req, res, next) => {
+  if (ADMIN_PORT && (req.socket as any).localPort !== ADMIN_PORT) return next();
+  res.redirect(302, isAuthenticated(req) ? "/ui/hub.html" : "/login");
+});
 // Login is pre-CSRF because it is how a session is first established.
 app.post("/api/auth/login", rateLimit, (req, res) => {
   const { token } = req.body || {};
@@ -406,21 +413,8 @@ app.post("/api/hub/import", requireAuth, async (req, res) => {
   try {
     // If approval required, validate but don't install — route to queue
     if (isApprovalRequired() && req.body?.code) {
-      const pkg = req.body;
-      const astResult = await assertCodeSafe(pkg.code, pkg.language || "typescript");
-      const builderResult = {
-        name: pkg.name, language: pkg.language || "typescript",
-        description: pkg.description || pkg.name, parameters: pkg.parameters || {},
-        secrets: undefined, code: pkg.code, wrapperCode: pkg.wrapperCode,
-        skillMd: pkg.skillMd || pkg.description || pkg.name,
-        validationOutput: "", success: true, attempts: 1, sampleArgs: pkg.sampleArgs,
-      };
-      const approval = submitForApproval(builderResult, "import", astResult.warnings, pkg.author);
-      return res.json({
-        ok: true, requiresApproval: true,
-        approvalId: approval.id, skillName: pkg.name,
-        astWarnings: astResult.warnings,
-      });
+      const queued = await queueImportForApproval(req.body);
+      return res.status(queued.status).json(queued.body);
     }
     const result = await importSkill(req.body, smokeTestFlag);
     if (result.success) reloadSkills();
@@ -434,6 +428,14 @@ app.post("/api/hub/import-url", requireAuth, async (req, res) => {
   const { url, smokeTest } = req.body || {};
   if (!url) return res.status(400).json({ ok: false, error: "url is required" });
   try {
+    // A package fetched from a URL goes through the same approval queue as an
+    // uploaded one; it is installed only after it is approved.
+    if (isApprovalRequired()) {
+      const fetched = await fetchPackage(url);
+      if (!fetched.pkg) return res.json({ ok: false, error: fetched.error });
+      const queued = await queueImportForApproval(fetched.pkg);
+      return res.status(queued.status).json(queued.body);
+    }
     const result = await importFromUrl(url, smokeTest === true);
     if (result.success) reloadSkills();
     res.json({ ok: result.success, error: result.error });
@@ -1170,6 +1172,10 @@ app.get('/api/health', requireAuth, (_req, res) => {
 app.get('/api/metrics', requireAuth, (_req, res) => {
   res.json({ ok: true, metrics: snapshotMetrics() });
 });
+
+// Errors no route handled (malformed JSON, oversized bodies, uncaught throws)
+// get a short JSON reply instead of Express's HTML page. Must come last.
+app.use(jsonErrorHandler);
 
 // Create HTTP server shared by Express and WebSocket
 const server = createServer(app);

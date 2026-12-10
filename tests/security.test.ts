@@ -418,6 +418,262 @@ async function run() {
     assert.strictEqual(isProtected("my_custom_skill"), false);
   });
 
+  await test("isPlainSkillName accepts only lower-case letters, digits and underscores", async () => {
+    const { isPlainSkillName } = await import("../src/builder/skillWriter.js");
+    for (const ok of ["a", "my_skill_2", "x".repeat(50)]) assert.strictEqual(isPlainSkillName(ok), true, ok);
+    for (const bad of ["", "..", "../x", "a/b", "a\\b", "a.b", "A", "a b", "x".repeat(51), null, undefined, 3]) {
+      assert.strictEqual(isPlainSkillName(bad), false, String(bad));
+    }
+  });
+
+  // ========== Trading skill: arguments and exchange replies ==========
+  section("Hyperliquid skill");
+
+  const hl = await import("../skills/hyperliquid_skill/index.js");
+
+  test("side is read in any letter case; anything else is an error, never a sell", () => {
+    assert.strictEqual(hl.parseSide("buy"), "buy");
+    assert.strictEqual(hl.parseSide("BUY"), "buy");
+    assert.strictEqual(hl.parseSide(" Long "), "buy");
+    assert.strictEqual(hl.parseSide("Sell"), "sell");
+    assert.strictEqual(hl.parseSide("short"), "sell");
+    for (const bad of ["purchase", "b", "", null, undefined, 1, true]) {
+      assert.throws(() => hl.parseSide(bad), /side must be/, String(bad));
+    }
+  });
+
+  test("trigger_price and tp_sl are accepted only together", () => {
+    assert.strictEqual(hl.parseTrigger({}), null);
+    assert.deepStrictEqual(hl.parseTrigger({ trigger_price: 60000, tp_sl: "SL" }), { triggerPx: 60000, tpsl: "sl" });
+    assert.throws(() => hl.parseTrigger({ trigger_price: 60000 }), /needs tp_sl/);
+    assert.throws(() => hl.parseTrigger({ tp_sl: "sl" }), /needs trigger_price/);
+    assert.throws(() => hl.parseTrigger({ trigger_price: 60000, tp_sl: "stop" }), /tp_sl must be/);
+    assert.throws(() => hl.parseTrigger({ trigger_price: -1, tp_sl: "sl" }), /trigger_price must be/);
+  });
+
+  // A stand-in exchange: records what would be sent and answers with `reply`.
+  const sent: any[] = [];
+  let reply: any = null;
+  const resting = { status: "ok", response: { type: "order", data: { statuses: [{ resting: { oid: 1 } }] } } };
+  hl.__setSdkForTests({
+    info: {
+      getAllMids: async () => ({ BTC: "100000" }),
+      getUserOpenOrders: async () => [{ coin: "BTC-PERP", oid: 5 }, { coin: "ETH-PERP", oid: 6 }],
+    },
+    exchange: {
+      placeOrder: async (o: any) => { sent.push({ kind: "order", ...o }); return reply; },
+      cancelOrder: async (o: any) => { sent.push({ kind: "cancel", ...o }); return typeof reply === "function" ? reply(o) : reply; },
+    },
+  }, "0xstub");
+  const place = async (args: any, r: any = resting) => {
+    sent.length = 0; reply = r;
+    let out: any;
+    try { out = JSON.parse(await hl.execute({ action: "place_order", symbol: "BTC", size: 0.01, price: 99000, ...args })); }
+    catch (err: any) { out = { threw: err.message }; }
+    return { out, sent: [...sent] };
+  };
+
+  await test("an upper-case or 'long' side goes out as a buy", async () => {
+    for (const side of ["BUY", "Buy", "long"]) {
+      const r = await place({ side });
+      assert.strictEqual(r.sent.length, 1, side);
+      assert.strictEqual(r.sent[0].is_buy, true, side);
+      assert.strictEqual(r.out.side, "buy", side);
+    }
+    assert.strictEqual((await place({ side: "SELL" })).sent[0].is_buy, false);
+  });
+
+  await test("a side that is not understood sends nothing", async () => {
+    const r = await place({ side: "purchase" });
+    assert.match(r.out.threw, /side must be/);
+    assert.strictEqual(r.sent.length, 0);
+  });
+
+  await test("a stop request without tp_sl sends nothing instead of an ordinary sell", async () => {
+    const r = await place({ side: "sell", trigger_price: 60000, price: undefined });
+    assert.match(r.out.threw, /needs tp_sl/);
+    assert.strictEqual(r.sent.length, 0);
+    const ok = await place({ side: "sell", trigger_price: 60000, tp_sl: "sl" });
+    assert.strictEqual(ok.sent[0].order_type.trigger.tpsl, "sl");
+    assert.strictEqual(ok.sent[0].reduce_only, true);
+  });
+
+  await test("an order the exchange refuses, or an unreadable reply, is not reported as ok", async () => {
+    const refused = await place({ side: "buy" }, { status: "err", response: "Insufficient margin to place order." });
+    assert.strictEqual(refused.out.ok, false);
+    assert.match(refused.out.error, /Insufficient margin/);
+    for (const odd of [{}, null, { status: "ok" }, { status: "ok", response: { data: { statuses: [] } } }]) {
+      const r = await place({ side: "buy" }, odd);
+      assert.strictEqual(r.out.ok, false, JSON.stringify(odd));
+      assert.match(r.out.error, /not understood/);
+    }
+    const perOrder = await place({ side: "buy" }, { status: "ok", response: { data: { statuses: [{ error: "Price too far" }] } } });
+    assert.deepStrictEqual(perOrder.out, { ok: false, error: "Price too far" });
+    assert.strictEqual((await place({ side: "buy" })).out.ok, true);
+  });
+
+  await test("a cancel the exchange refuses is not reported as ok", async () => {
+    const cancel = async (r: any) => { sent.length = 0; reply = r; return JSON.parse(await hl.execute({ action: "cancel_order", symbol: "BTC", order_id: 123 })); };
+    assert.strictEqual((await cancel({ status: "err", response: "User or API Wallet does not exist." })).ok, false);
+    assert.strictEqual((await cancel({ status: "ok", response: { type: "cancel", data: { statuses: [{ error: "Order was never placed, already canceled, or filled." }] } } })).ok, false);
+    assert.strictEqual((await cancel({})).ok, false);
+    assert.strictEqual((await cancel({ status: "ok", response: { type: "cancel", data: { statuses: ["success"] } } })).ok, true);
+
+    sent.length = 0;
+    reply = (o: any) => o.o === 5
+      ? { status: "ok", response: { type: "cancel", data: { statuses: ["success"] } } }
+      : { status: "err", response: "refused" };
+    const all = JSON.parse(await hl.execute({ action: "cancel_all" }));
+    assert.strictEqual(all.cancelled, 1);
+    assert.strictEqual(all.ok, false);
+    assert.strictEqual(all.errors.length, 1);
+  });
+
+  // ========== Skills that start other programs or fetch pages ==========
+  section("Code runner, git and web fetch skills");
+
+  const os = await import("os");
+  const fsMod = await import("fs");
+  const pathMod = await import("path");
+
+  const codeRunner = await import("../skills/code_runner_skill/index.js");
+
+  test("snippets are started without Wardyn's secrets in their environment", () => {
+    const env = codeRunner.childEnv({
+      PATH: "/usr/bin", Path: "C:\\Windows", SystemRoot: "C:\\Windows", HOME: "/home/u",
+      API_TOKEN: "t", COOKIE_SECRET: "c", KEY_PASSPHRASE: "k", OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "a",
+      HYPERLIQUID_PRIVATE_KEY: "h", DATA_DIR: "/data",
+    });
+    assert.deepStrictEqual(Object.keys(env).sort(), ["HOME", "PATH", "Path", "SystemRoot"]);
+  });
+
+  await test("a snippet still runs, and loading fs by import or node: name is refused", async () => {
+    const ran = JSON.parse(await codeRunner.execute({ language: "javascript", code: "console.log(6 * 7)" }));
+    assert.strictEqual(ran.status, "ok", ran.error);
+    assert.strictEqual(ran.output, "42");
+    for (const code of [
+      'import fs from "node:fs"; console.log(fs.readdirSync("..").length)',
+      "import { readFileSync } from 'fs'; console.log(1)",
+      'const fs = await import("node:fs/promises"); console.log(1)',
+      'import "node:child_process"; console.log(1)',
+      'const fs = process.getBuiltinModule("fs"); console.log(1)',
+    ]) {
+      const r = JSON.parse(await codeRunner.execute({ language: "javascript", code }));
+      assert.strictEqual(r.status, "error", code);
+      assert.match(r.error, /Blocked/, code);
+    }
+    const harmless = JSON.parse(await codeRunner.execute({ language: "javascript", code: 'const scheme = "https"; console.log(scheme.length)' }));
+    assert.strictEqual(harmless.output, "5", harmless.error);
+  });
+
+  const gitSkill = await import("../skills/git_skill/index.js");
+
+  test("git gets a reduced environment and cannot walk up out of the sandbox", () => {
+    const env = gitSkill.gitEnv({ PATH: "/usr/bin", HOME: "/home/u", API_TOKEN: "t", KEY_PASSPHRASE: "k", GIT_DIR: "/elsewhere/.git" });
+    assert.strictEqual(env.API_TOKEN, undefined);
+    assert.strictEqual(env.KEY_PASSPHRASE, undefined);
+    assert.strictEqual(env.GIT_DIR, undefined);
+    assert.strictEqual(env.PATH, "/usr/bin");
+    assert.strictEqual(env.GIT_CEILING_DIRECTORIES, process.cwd());
+  });
+
+  await test("in a sandbox folder that is not a repository, git does not act on the checkout above it", async () => {
+    const name = `r67_not_a_repo_${Date.now()}`;
+    const dir = pathMod.join(process.cwd(), "sandbox", name);
+    fsMod.mkdirSync(dir, { recursive: true });
+    try {
+      for (const args of [{ action: "status" }, { action: "branch" }, { action: "checkout", branch: "r67_should_not_exist", createBranch: true }]) {
+        const r = JSON.parse(await gitSkill.execute({ ...args, repoPath: name }));
+        assert.strictEqual(r.status, "error", JSON.stringify(args));
+        assert.match(r.error, /not a git repository/i, JSON.stringify(args));
+      }
+    } finally {
+      fsMod.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await test("branch, ref and file names that start with '-' are refused before git runs", async () => {
+    const out = pathMod.join(os.tmpdir(), `r67_git_output_${Date.now()}.txt`);
+    for (const args of [
+      { action: "show", ref: `--output=${out}` },
+      { action: "checkout", branch: "--orphan" },
+      { action: "branch", branch: "-D" },
+      { action: "blame", filePath: "--contents=x" },
+      { action: "add", files: ["ok.txt", "--force"] },
+      { action: "diff", filePath: "-x" },
+    ]) {
+      const r = JSON.parse(await gitSkill.execute(args));
+      assert.strictEqual(r.status, "error", JSON.stringify(args));
+      assert.match(r.error, /must not start with "-"/, JSON.stringify(args));
+    }
+    assert.strictEqual(fsMod.existsSync(out), false);
+  });
+
+  const webFetch = await import("../skills/web_fetch_skill/index.js");
+
+  await test("every redirect hop is checked before it is requested", async () => {
+    const asked: string[] = [];
+    const checked: string[] = [];
+    const check = async (u: string) => {
+      checked.push(u);
+      if (/127\.0\.0\.1|localhost|169\.254\./.test(u)) throw new Error("Blocked: private address");
+    };
+    const first = { url: "https://example.com/start", method: "POST", headers: { Authorization: "Bearer x", "Content-Type": "application/json", Accept: "*/*" }, body: "{}" };
+
+    // A public page that redirects to a private address: the second request is never made.
+    await assert.rejects(
+      webFetch.followRedirects(first, async (hop: any) => {
+        asked.push(hop.url);
+        return { status: 302, headers: { location: "http://127.0.0.1:3924/secret" } };
+      }, check),
+      /Blocked/,
+    );
+    assert.deepStrictEqual(asked, ["https://example.com/start"]);
+    assert.deepStrictEqual(checked, ["http://127.0.0.1:3924/secret"]);
+
+    // A harmless chain is followed; a relative Location resolves against the current hop,
+    // a 302 becomes a GET without a body, and credentials are not sent on to another host.
+    const hops: any[] = [];
+    const res = await webFetch.followRedirects(first, async (hop: any) => {
+      hops.push(hop);
+      if (hops.length === 1) return { status: 302, headers: { location: "/next" } };
+      if (hops.length === 2) return { status: 307, headers: { location: "https://other.example/final" } };
+      return { status: 200, headers: {} };
+    }, async () => {});
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(hops.map(h => `${h.method} ${h.url}`), [
+      "POST https://example.com/start", "GET https://example.com/next", "GET https://other.example/final",
+    ]);
+    assert.strictEqual(hops[1].body, undefined);
+    assert.strictEqual(hops[1].headers.Authorization, "Bearer x");
+    assert.strictEqual(hops[2].headers.Authorization, undefined);
+    assert.strictEqual(hops[2].headers.Accept, "*/*");
+
+    // An endless chain stops.
+    await assert.rejects(
+      webFetch.followRedirects(first, async () => ({ status: 301, headers: { location: "https://example.com/loop" } }), async () => {}),
+      /Too many redirects/,
+    );
+  });
+
+  // ========== Skill descriptions ==========
+  section("Skill loader");
+
+  await test("a built skill folder without SKILL.md gets its description from skills/", async () => {
+    const { loadSkills } = await import("../src/skills/loader.js");
+    const root = fsMod.mkdtempSync(pathMod.join(os.tmpdir(), "wardyn-skills-"));
+    try {
+      fsMod.mkdirSync(pathMod.join(root, "git_skill"));
+      fsMod.mkdirSync(pathMod.join(root, "r67_no_such_skill"));
+      const loaded = loadSkills(root);
+      const git = loaded.find((s: any) => s.name === "git_skill")!;
+      assert.match(git.description, /^# git_skill/);
+      assert.strictEqual(loaded.find((s: any) => s.name === "r67_no_such_skill")!.description, "Skill at r67_no_such_skill");
+    } finally {
+      fsMod.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   // ========== Results ==========
   console.log(`\n${"=".repeat(40)}`);
   console.log(`Results: ${passed} passed, ${failed} failed`);

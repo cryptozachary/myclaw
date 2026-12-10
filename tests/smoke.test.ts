@@ -9,6 +9,7 @@ import http from "http";
 import { spawn, type ChildProcess } from "child_process";
 import path from "path";
 import fs from "fs";
+import os from "os";
 
 const PORT = Number(process.env.SMOKE_PORT) || 18085;
 const TOKEN = "smoke-token-0123456789abcdef";
@@ -59,9 +60,16 @@ async function run() {
     process.exit(2);
   }
 
+  // The server under test keeps its state (database, config/providers.enc,
+  // logs) in a throwaway folder. Without this it would write a vault
+  // encrypted with the smoke passphrase into the checkout's own config/, and
+  // the user's real passphrase could then no longer open it.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "wardyn-smoke-"));
+
   console.log(`smoke: booting server at :${PORT}`);
   const env = {
     ...process.env,
+    DATA_DIR: dataDir,
     PORT: String(PORT),
     API_TOKEN: TOKEN,
     COOKIE_SECRET,
@@ -148,6 +156,8 @@ async function run() {
       await new Promise(res => setTimeout(res, 1200));
       if (!exited) child.kill("SIGKILL");
     }
+    // Best effort: on Windows the database file can stay locked for a moment.
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   }
 }
 

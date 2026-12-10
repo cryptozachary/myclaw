@@ -24,13 +24,21 @@ const DEFAULT_TIMEOUT = 10000;
 const MAX_TIMEOUT = 30000;
 const MAX_OUTPUT = 10000; // chars
 
-// Blocked patterns — prevent system access from code snippets
+// Blocked patterns: refuse the usual ways of reaching files, the network and
+// the system from a snippet. This is a text filter, not an isolation boundary
+// (see SKILL.md); the child process also gets a minimal environment below.
 const BLOCKED_JS = [
   /require\s*\(\s*['"]child_process['"]\s*\)/,
   /require\s*\(\s*['"]fs['"]\s*\)/,
   /require\s*\(\s*['"]net['"]\s*\)/,
   /require\s*\(\s*['"]http['"]\s*\)/,
   /require\s*\(\s*['"]https['"]\s*\)/,
+  // The same modules loaded with `import` (snippets run as ES modules) or
+  // under their `node:` names, in either static or dynamic form.
+  /\bfrom\s*['"](?:node:)?(?:child_process|fs|fs\/promises|net|http|https)['"]/,
+  /\bimport\s*\(?\s*['"](?:node:)?(?:child_process|fs|fs\/promises|net|http|https)['"]/,
+  /require\s*\(\s*['"]node:(?:child_process|fs|fs\/promises|net|http|https)['"]\s*\)/,
+  /process\.getBuiltinModule|process\.binding/,
   /process\.exit/,
   /process\.env/,
   /process\.kill/,
@@ -115,12 +123,29 @@ export async function execute(args: any): Promise<string> {
   }
 }
 
+// The only environment variables a snippet's process receives: what Node and
+// Python need to start. Wardyn's own secrets (API_TOKEN, COOKIE_SECRET,
+// KEY_PASSPHRASE), provider keys and everything else are left out.
+const CHILD_ENV_KEEP = new Set([
+  "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
+  "HOME", "USERPROFILE", "LANG", "LC_ALL",
+]);
+
+export function childEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(source)) {
+    if (CHILD_ENV_KEEP.has(key.toUpperCase())) env[key] = source[key];
+  }
+  return env;
+}
+
 function runProcess(cmd: string, args: string[], timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, {
       timeout,
       maxBuffer: 2 * 1024 * 1024,
       cwd: path.join(process.cwd(), "sandbox"),
+      env: childEnv(),
     }, (err, stdout, stderr) => {
       if (err) {
         if (err.killed) return reject(new Error(`Execution timed out (${timeout}ms limit)`));

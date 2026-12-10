@@ -1,11 +1,13 @@
 import { WebSocketServer, WebSocket } from "ws";
+import type { RawData } from "ws";
 import { isHostAllowed } from "../security/localGuard.js";
-import type { Server } from "http";
+import type { Server, IncomingMessage } from "http";
 import { randomUUID, createHmac, timingSafeEqual } from "crypto";
 import { Message, Attachment, SkillMeta, OnStream } from "../types.js";
 import { runAgentLoop } from "../orchestrator/agentLoop.js";
 import { getAttachmentById } from "../uploads/uploadHandler.js";
 import { checkRateLimit } from "../security/rateLimit.js";
+import { parseCookies } from "../security/auth.js";
 
 interface WsIncoming {
   type: "message" | "new_session";
@@ -30,19 +32,6 @@ function safeEq(a: string, b: string): boolean {
   const ab = Buffer.from(a); const bb = Buffer.from(b);
   if (ab.length !== bb.length) return false;
   return timingSafeEqual(ab, bb);
-}
-
-function parseCookies(header: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx < 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
-  }
-  return out;
 }
 
 /**
@@ -111,6 +100,47 @@ function validateCookieSession(cookieHeader: string | undefined): boolean {
   return safeEq(expected, sig);
 }
 
+/* ───────── Incoming frames ───────── */
+
+const FRAME_SHAPE = "expected { type: 'message', text: '...' }";
+
+/**
+ * Check one incoming frame before anything acts on it. Whatever a client
+ * sends (not JSON, `null`, a list, wrong field types), the answer is either a
+ * well-formed frame or an error to send back; it never throws.
+ */
+export function readFrame(raw: string): { frame?: WsIncoming; error?: string } {
+  let data: any;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { error: "invalid JSON" };
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return { error: FRAME_SHAPE };
+  if (data.type === "new_session") return { frame: { type: "new_session" } };
+  if (data.type !== "message" || typeof data.text !== "string" || !data.text) return { error: FRAME_SHAPE };
+  if (data.sessionId !== undefined && data.sessionId !== null && typeof data.sessionId !== "string") {
+    return { error: "sessionId must be a string" };
+  }
+  if (data.userId !== undefined && data.userId !== null && typeof data.userId !== "string") {
+    return { error: "userId must be a string" };
+  }
+  if (data.attachmentIds !== undefined && data.attachmentIds !== null) {
+    if (!Array.isArray(data.attachmentIds) || data.attachmentIds.some((id: unknown) => typeof id !== "string")) {
+      return { error: "attachmentIds must be a list of upload ids" };
+    }
+  }
+  return {
+    frame: {
+      type: "message",
+      text: data.text,
+      ...(data.userId ? { userId: data.userId } : {}),
+      ...(data.sessionId ? { sessionId: data.sessionId } : {}),
+      ...(data.attachmentIds?.length ? { attachmentIds: data.attachmentIds } : {}),
+    },
+  };
+}
+
 /* ───────── WebSocket server ───────── */
 
 export function attachWebSocket(
@@ -129,6 +159,22 @@ export function attachWebSocket(
   });
 
   wss.on("connection", (ws, req) => {
+    // Nothing a client sends while connecting may take the server down.
+    try {
+      onConnection(ws, req);
+    } catch (err: any) {
+      console.error("[ws] connection refused after an error:", err?.message ?? err);
+      try { ws.close(1011, "server error"); } catch {}
+    }
+  });
+
+  function onConnection(ws: WebSocket, req: IncomingMessage) {
+    // A socket error (for example an oversized or broken frame) closes this
+    // connection only; without a listener it would be an uncaught exception.
+    ws.on("error", (err) => {
+      console.warn("[ws] socket error:", (err as any)?.message ?? err);
+    });
+
     if (!isHostAllowed(req.headers.host)) {
       ws.close(4003, "host not allowed");
       return;
@@ -178,7 +224,16 @@ export function attachWebSocket(
     const connAbort = new AbortController();
     ws.on("close", () => connAbort.abort(new Error("websocket closed")));
 
-    ws.on("message", async (raw) => {
+    ws.on("message", (raw) => {
+      // A frame that cannot be handled gets an error frame back; it must not
+      // become an unhandled rejection, which would stop the whole server.
+      handleMessage(raw).catch((err: any) => {
+        console.error("[ws] message handler error:", err?.message ?? err);
+        try { sendJson(ws, { type: "error", error: "That message could not be handled." }); } catch {}
+      });
+    });
+
+    async function handleMessage(raw: RawData) {
       // Rate limit check
       if (!checkWsRate(rateKey)) {
         if (!rateState.warned) {
@@ -190,23 +245,17 @@ export function attachWebSocket(
         return;
       }
 
-      let data: WsIncoming;
-      try {
-        data = JSON.parse(raw.toString());
-      } catch {
-        sendJson(ws, { type: "error", error: "invalid JSON" });
+      const parsed = readFrame(raw.toString());
+      if (!parsed.frame) {
+        sendJson(ws, { type: "error", error: parsed.error });
         return;
       }
+      const data: WsIncoming = parsed.frame;
 
       // Allow client to start a fresh session (clears shared history)
       if (data.type === "new_session") {
         sessionId = randomUUID();
         sendJson(ws, { type: "session", sessionId });
-        return;
-      }
-
-      if (data.type !== "message" || !data.text) {
-        sendJson(ws, { type: "error", error: "expected { type: 'message', text: '...' }" });
         return;
       }
 
@@ -227,7 +276,7 @@ export function attachWebSocket(
         id: randomUUID(),
         channel: "websocket",
         userId: data.userId ?? userId,
-        text: data.text,
+        text: data.text ?? "",
         ts: Date.now(),
         ...(attachments?.length ? { attachments } : {}),
       };
@@ -248,10 +297,10 @@ export function attachWebSocket(
       } catch (err: any) {
         sendJson(ws, { type: "error", error: err.message });
       }
-    });
+    }
 
     sendJson(ws, { type: "connected", id: randomUUID(), sessionId });
-  });
+  }
 
   return wss;
 }

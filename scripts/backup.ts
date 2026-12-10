@@ -15,14 +15,18 @@
  *   npm run backup -- --include-logs
  *   npm run backup -- --dest /path/to/dest
  */
+import "dotenv/config"; // read .env as the server does, so DATA_DIR set there is seen
 import { promises as fs, createReadStream, existsSync, statSync, readdirSync } from "fs";
 import path from "path";
 import { createHash } from "crypto";
 import Database from "better-sqlite3";
+import { statePaths } from "./statePaths.js";
 
+// The same folders the server uses: DATA_DIR when set, else the current folder.
+const STATE = statePaths();
 const REPO = process.cwd();
-const DEFAULT_DEST = path.join(REPO, "backups");
-const DB_PATH = path.join(REPO, "data", "secureclaw.db");
+const DEFAULT_DEST = STATE.backups;
+const DB_PATH = STATE.db;
 
 function timestamp(): string {
   const d = new Date();
@@ -153,29 +157,36 @@ async function main() {
   const report: Record<string, string> = {};
 
   // Database (consistent snapshot via online backup)
-  try {
-    const db = await snapshotDb(outDir);
-    report.database = fmtBytes(db.bytes);
-  } catch (err: any) {
-    report.database = `ERROR: ${err.message}`;
+  let dbFailed = false;
+  if (!existsSync(DB_PATH)) {
+    // Say so plainly: "0 B" next to "validated" reads as a good backup.
+    report.database = `NOT FOUND at ${DB_PATH}`;
+  } else {
+    try {
+      const db = await snapshotDb(outDir);
+      report.database = fmtBytes(db.bytes);
+    } catch (err: any) {
+      report.database = `ERROR: ${err.message}`;
+      dbFailed = true;
+    }
   }
 
   // Config (encrypted vault, channels, secrets, signing key)
-  const cfg = await copyDir(path.join(REPO, "config"), path.join(outDir, "config"));
+  const cfg = await copyDir(STATE.config, path.join(outDir, "config"));
   report.config = `${cfg.files} files, ${fmtBytes(cfg.bytes)}`;
 
   // Memory
-  const mem = await copyDir(path.join(REPO, "memory"), path.join(outDir, "memory"));
+  const mem = await copyDir(STATE.memory, path.join(outDir, "memory"));
   report.memory = `${mem.files} files, ${fmtBytes(mem.bytes)}`;
 
   // User skills — skip the bulk node_modules-style trees inside each skill
-  const skills = await copyDir(path.join(REPO, "skills"), path.join(outDir, "skills"),
+  const skills = await copyDir(STATE.skills, path.join(outDir, "skills"),
     rel => /node_modules|__pycache__|\.venv/.test(rel));
   report.skills = `${skills.files} files, ${fmtBytes(skills.bytes)}`;
 
   // Logs (opt-in)
   if (includeLogs) {
-    const logs = await copyDir(path.join(REPO, "logs"), path.join(outDir, "logs"));
+    const logs = await copyDir(STATE.logs, path.join(outDir, "logs"));
     report.logs = `${logs.files} files, ${fmtBytes(logs.bytes)}`;
   }
 
@@ -192,6 +203,7 @@ async function main() {
   const manifest = {
     createdAt: new Date().toISOString(),
     repo: REPO,
+    dataDir: STATE.root,
     includedLogs: includeLogs,
     contents: report,
     checksums,
@@ -200,6 +212,7 @@ async function main() {
 
   // Validate: DB integrity + every file's checksum.
   const errors = await validate(outDir, checksums);
+  if (dbFailed) errors.push(`database: ${report.database}`);
   if (errors.length > 0) {
     console.error("Backup validation FAILED:");
     for (const e of errors) console.error(`  - ${e}`);
@@ -207,8 +220,11 @@ async function main() {
   }
 
   console.log("");
-  console.log("Backup complete + validated:");
+  const noDb = !existsSync(DB_PATH);
+  console.log(noDb ? "Backup written WITHOUT a database (none was found):" : "Backup complete + validated:");
+  console.log(`  state from ${STATE.root}`);
   for (const [k, v] of Object.entries(report)) console.log(`  ${k.padEnd(10)} ${v}`);
+  if (noDb) console.log("  If Wardyn keeps its data elsewhere, set DATA_DIR to that folder and run the backup again.");
   console.log(`  checksum   ${Object.keys(checksums).length} files verified`);
   console.log("");
   console.log(`Location: ${outDir}`);

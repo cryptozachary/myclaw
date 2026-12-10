@@ -23,8 +23,21 @@
     <div class="err" id="err"></div>
   </form>
   <script>
+    // After sign-in, go only to a page on this same site. Anything else in
+    // ?next= (another site, "//host", "/\host", "javascript:...") is ignored.
+    function safeNext(raw, origin) {
+      const fallback = "/ui/hub.html";
+      if (typeof raw !== "string" || raw.charAt(0) !== "/") return fallback;
+      try {
+        const u = new URL(raw, origin);
+        if (u.origin !== origin) return fallback;
+        return u.pathname + u.search + u.hash;
+      } catch (e) {
+        return fallback;
+      }
+    }
     const params = new URLSearchParams(location.search);
-    const next = params.get("next") || "/ui/hub.html";
+    const next = safeNext(params.get("next"), location.origin);
     document.getElementById("f").addEventListener("submit", async (e) => {
       e.preventDefault();
       const token = document.getElementById("token").value;

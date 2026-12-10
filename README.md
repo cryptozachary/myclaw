@@ -35,6 +35,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `LLM_PROVIDER` | no | `openai` | `openai`, `anthropic` or `ollama`. A provider chosen in Settings (`config/provider.json`) takes priority. |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | no | `claude-sonnet-5-5` / `gpt-5.4` | Model for each provider. The Setup page's choice (`config/models.json`) takes priority. Claude 4.6 and later use adaptive thinking, which counts toward the reply's token limit. |
 | `LLM_FALLBACK_ORDER` | no | `openai,anthropic,ollama` | Providers tried when the chosen one fails. See **Model providers and fallback** below. |
+| `LLM_TIMEOUT_SECONDS` | no | `300` | How long to wait for one reply from OpenAI or Anthropic. After that the call fails with a plain message and the fallback providers are tried. Ollama has its own fixed limit of 120 seconds. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | no | — | Read by `npm run store-key`, and used directly only when falling back to that provider. The main provider's key must be in the encrypted vault (Setup page or `npm run store-key`). |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | no | `http://localhost:11434` / `llama3.1` | Overridden by `config/ollama.json`, which Settings writes. |
 | `HYPERLIQUID_PRIVATE_KEY` | no | — | Wallet key for the trading skill. **Read Important: trading below before setting it.** |
@@ -189,7 +190,9 @@ docker run -d --name wardyn \
 
 Backups are created by `npm run backup` (dumps DB, config, memory, skills) and
 restored by `npm run restore -- --from backups/<dir>`. Restore refuses to run
-while the server is up unless `--force`.
+while something answers on `PORT` (from the environment or `.env`, default
+3000) unless `--force`. It cannot see a server started on another port, so
+stop Wardyn before restoring.
 
 ## Incident response
 
@@ -302,7 +305,11 @@ Features that matter for single-operator production use:
   derived per-record from `KEY_PASSPHRASE` via scrypt; ciphertext is tagged
   with a `v1:` prefix to distinguish from legacy plaintext. Wardyn will
   not start without `KEY_PASSPHRASE`; only unit tests, which skip the boot
-  check, run these helpers without one.
+  check, run these helpers without one. This covers the database only. Each
+  reply and the results of the tools it used are also written in plain text
+  to `logs/<message-id>.log` under `DATA_DIR`, and those files are never
+  pruned. Protect that folder yourself (disk encryption covers it) and clear
+  it when you no longer need the logs.
 - **Retention** — `AUDIT_RETENTION_DAYS` and `CANVAS_RETENTION_DAYS` +
   `CANVAS_MAX_ITEMS` run on a 6-hour interval. The audit log's hash-chain
   head is re-seeded from the newest surviving row so future events chain
@@ -314,7 +321,11 @@ Features that matter for single-operator production use:
   token counts, latency, and estimated USD cost into `llm_usage`. View the
   rollup at `GET /api/security/llm-usage?hours=24`. Set
   `LLM_DAILY_BUDGET_USD` to enforce a hard budget; overrides to the price
-  table live in `config/llm-pricing.json`.
+  table live in `config/llm-pricing.json`. The budget is checked before each
+  call, against costs estimated from that table. An OpenAI or Anthropic model
+  with no row in the table is counted at the highest rate listed for that
+  provider, so the budget stops early instead of never; Ollama calls are not
+  counted.
 - **SSRF + DNS-rebinding** — `checkSSRF` + `safeLookup` together close the
   TOCTOU window by ensuring the socket connects to the same address that
   was validated. Used by hub skill imports and any outbound fetch routed
@@ -322,7 +333,10 @@ Features that matter for single-operator production use:
 - **Backup integrity** — `npm run backup` writes a SHA-256 checksum for
   every file into the manifest and runs `PRAGMA quick_check` on the DB
   snapshot immediately after writing. Validation failure exits code 2, so
-  a broken archive never lands in your rotation.
+  a broken archive never lands in your rotation. Backup and restore use the
+  same folders as the server, so they follow `DATA_DIR` (from the
+  environment or `.env`); if no database is found the backup says so
+  instead of reporting success.
 - **Heartbeat safety** — smart-mode triage prompts are scanned through
   SafetySpine before execution; blocks are routed to the audit log.
 
@@ -344,9 +358,20 @@ this caveat.
 
 ### Filesystem layout
 
-All runtime state resolves from `DATA_DIR` (default: `process.cwd()`).
-Set it explicitly when deploying under systemd or any runner that
-doesn't anchor cwd — it removes the need for `WorkingDirectory=`:
+The server's own state resolves from `DATA_DIR` (default: `process.cwd()`):
+
+- Start Wardyn from its own folder (the one holding `dist/`, `public/` and
+  `skills/`) whether or not `DATA_DIR` is set. Skills are loaded from that
+  folder (the desktop build points `SKILLS_ROOT` at its own copy); started
+  from anywhere else, the server stops at boot. Under systemd, keep
+  `WorkingDirectory=`.
+- The built-in skills use the folder Wardyn is started from, not `DATA_DIR`,
+  for their own files: `sandbox/`, `output/`, the memory notes the filesystem
+  skill writes to `memory/`, `config/cron_jobs.json` and
+  `config/reminders.json`. The filesystem and PDF skills also look for
+  uploaded files in `uploads/` there.
+
+What does live under `DATA_DIR`:
 
 ```
 $DATA_DIR/
@@ -364,8 +389,12 @@ path so both points are correctly separated for installed builds.
 
 ### Audit chain
 
-The audit log is a SHA-256 hash chain (`prev_hash` → `hash`) so any tampering
-or row deletion is detectable via `GET /api/security/verify-chain`. If the
+The audit log is a SHA-256 hash chain (`prev_hash` → `hash`), so an edited
+row, or a row removed from the middle, is detectable via
+`GET /api/security/verify-chain`. Removing the newest rows is not detected:
+the chain that is left still checks out. If you need to prove nothing was
+dropped from the end, keep exported copies (`GET /api/security/export`)
+somewhere else. If the
 chain is reported as broken (e.g. after a migration that touched
 `audit_events` directly, or a backfill), rebuild it from genesis with:
 

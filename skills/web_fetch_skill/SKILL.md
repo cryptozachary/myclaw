@@ -17,6 +17,7 @@ Call name: "web_fetch_skill"
 
 ## Security
 - **SSRF protection**: Blocks localhost, 127.0.0.1, private IP ranges (10.x, 172.16-31.x, 192.168.x), link-local, cloud metadata (169.254.169.254), and IPv6 loopback. Also resolves DNS to catch domains pointing to private IPs.
+- **Redirects**: Up to five are followed. Every redirect target gets the same address and domain checks as the first URL, so a public page cannot send the request on to a private address.
 - **Header safety**: Authorization, Cookie, and Proxy-Authorization headers are stripped by default. Set `allowUnsafeHeaders: true` to override.
 - **Domain policy**: Use `allowlist` to restrict to specific domains, or `denylist` to block specific domains.
 - **Size limits**: 10MB max download, configurable response body truncation.

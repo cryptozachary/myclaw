@@ -2,7 +2,8 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "fs";
 import { createHash } from "crypto";
 import path from "path";
 import type { ClawPackage, HubRegistryEntry } from "./hubTypes.js";
-import { writeSkill, deleteSkill, isProtected, skillExists, sanitizeName } from "../builder/skillWriter.js";
+import { writeSkill, deleteSkill, isProtected, skillExists, sanitizeName, isPlainSkillName } from "../builder/skillWriter.js";
+import { submitForApproval } from "../security/approvalQueue.js";
 import { assertSafe } from "../security/safetySpine.js";
 import { assertCodeSafe } from "../security/astAnalyzer.js";
 import { validate } from "../builder/validator.js";
@@ -197,14 +198,55 @@ export async function importSkill(
   return { success: true };
 }
 
-export async function importFromUrl(
-  url: string,
-  runSmokeTestFlag = false
-): Promise<{ success: boolean; error?: string }> {
+/**
+ * Put an imported package into the approval queue instead of installing it.
+ * The package name becomes a folder name, so it is checked first: a name with
+ * a path in it, or the name of a protected built-in skill, is refused and
+ * nothing is written.
+ */
+export async function queueImportForApproval(
+  pkg: any
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!pkg || typeof pkg !== "object" || typeof pkg.code !== "string" || !pkg.code) {
+    return { status: 400, body: { ok: false, error: "Missing required fields" } };
+  }
+  if (!isPlainSkillName(pkg.name)) {
+    return {
+      status: 400,
+      body: { ok: false, error: "Invalid skill name: use lower-case letters, digits and underscores only (at most 50 characters)." },
+    };
+  }
+  if (isProtected(pkg.name)) {
+    return { status: 400, body: { ok: false, error: `Cannot overwrite protected skill: ${pkg.name}` } };
+  }
+  const language = typeof pkg.language === "string" && pkg.language ? pkg.language : "typescript";
+  const astResult = await assertCodeSafe(pkg.code, language);
+  const builderResult: BuilderResult = {
+    name: pkg.name, language,
+    description: pkg.description || pkg.name, parameters: pkg.parameters || {},
+    secrets: undefined, code: pkg.code, wrapperCode: pkg.wrapperCode,
+    skillMd: pkg.skillMd || pkg.description || pkg.name,
+    validationOutput: "", success: true, attempts: 1, sampleArgs: pkg.sampleArgs,
+  };
+  const approval = submitForApproval(builderResult, "import", astResult.warnings, pkg.author);
+  return {
+    status: 200,
+    body: {
+      ok: true, requiresApproval: true,
+      approvalId: approval.id, skillName: pkg.name,
+      astWarnings: astResult.warnings,
+    },
+  };
+}
+
+/** Download a .claw package from a URL, with the same address checks as before. */
+export async function fetchPackage(
+  url: string
+): Promise<{ pkg?: ClawPackage; error?: string }> {
   // SSRF protection: validate URL before fetching
   const ssrf = await checkSSRF(url);
   if (!ssrf.allowed) {
-    return { success: false, error: `SSRF blocked: ${ssrf.reason}` };
+    return { error: `SSRF blocked: ${ssrf.reason}` };
   }
 
   // Use a guarded lookup so the connect-time resolution can't be rebound
@@ -216,12 +258,21 @@ export async function importFromUrl(
 
   try {
     const res = await fetch(url, { dispatcher: undefined as any, agent } as any);
-    if (!res.ok) return { success: false, error: `HTTP ${res.status}: ${res.statusText}` };
+    if (!res.ok) return { error: `HTTP ${res.status}: ${res.statusText}` };
     const pkg: ClawPackage = await res.json();
-    return importSkill(pkg, runSmokeTestFlag);
+    return { pkg };
   } catch (err: any) {
-    return { success: false, error: `Fetch failed: ${err.message}` };
+    return { error: `Fetch failed: ${err.message}` };
   }
+}
+
+export async function importFromUrl(
+  url: string,
+  runSmokeTestFlag = false
+): Promise<{ success: boolean; error?: string }> {
+  const fetched = await fetchPackage(url);
+  if (!fetched.pkg) return { success: false, error: fetched.error };
+  return importSkill(fetched.pkg, runSmokeTestFlag);
 }
 
 export function listPackages(): HubRegistryEntry[] {

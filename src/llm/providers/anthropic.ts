@@ -2,6 +2,7 @@ import axios from "axios";
 import { readFileSync, existsSync } from "fs";
 import type { LLMProvider, CallPayload, LLMResponse } from "../types.js";
 import { paths } from "../../paths.js";
+import { llmTimeoutMs, explainTimeout } from "../timeout.js";
 
 const MODELS_PATH = paths.config("models.json");
 const API_URL = "https://api.anthropic.com/v1/messages";
@@ -58,7 +59,8 @@ export const anthropicProvider: LLMProvider = {
         "content-type": "application/json"
       },
       signal: payload.signal,
-    });
+      timeout: llmTimeoutMs(),
+    }).catch((err: any) => { throw explainTimeout(err, "Anthropic"); });
 
     return parseResponse(res.data, getModel(), renameMaps);
   }

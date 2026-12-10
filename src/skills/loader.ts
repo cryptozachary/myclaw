@@ -33,10 +33,20 @@ export function loadSkills(root = resolveSkillsRoot()): SkillMeta[] {
         // Surface load failures so skills don't silently register as "Tool not found".
         console.error(`[skills] failed to load ${dir.name}: ${err?.message ?? err}`);
       }
+      // The description is the skill's SKILL.md. The build copies it next to
+      // the compiled skill; if it is missing there (a build made with plain
+      // `tsc`), read it from the source skills/ folder instead.
       let description = `Skill at ${dir.name}`;
-      const mdPath = path.join(skillPath, "SKILL.md");
-      if (existsSync(mdPath)) {
-        try { description = readFileSync(mdPath, "utf8").trim(); } catch {}
+      const mdCandidates = [
+        path.join(skillPath, "SKILL.md"),
+        path.join(process.cwd(), "skills", dir.name, "SKILL.md"),
+      ];
+      for (const mdPath of mdCandidates) {
+        if (!existsSync(mdPath)) continue;
+        try {
+          const text = readFileSync(mdPath, "utf8").trim();
+          if (text) { description = text; break; }
+        } catch {}
       }
       return { name: dir.name, description, path: skillPath, parameters, secrets, execute };
     });

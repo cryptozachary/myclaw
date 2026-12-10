@@ -8,6 +8,7 @@ import { auditLogger } from "../security/auditLog.js";
 import { checkLoop } from "../security/loopGuard.js";
 import { checkLLMQuota, checkSkillQuota } from "../security/quotaTracker.js";
 import { paths } from "../paths.js";
+import { finalReplyText, replayableTurns } from "./replyGuard.js";
 import {
   Session, SessionMessage, ThinkingLevel, THINKING_LEVELS,
   getOrCreateSession, appendToSession, compactIfNeeded, saveSession
@@ -159,10 +160,8 @@ export async function runAgentLoop(
   }
 
   // Replay session history (only user/assistant messages, skip tool details for token efficiency)
-  for (const m of session.messages) {
-    if (m.role === "user" || m.role === "assistant") {
-      messages.push({ role: m.role, content: m.content });
-    }
+  for (const m of replayableTurns(session.messages)) {
+    messages.push({ role: m.role, content: m.content });
   }
 
   // Add the new user message (multimodal if attachments present)
@@ -202,13 +201,16 @@ export async function runAgentLoop(
     const llmResponse = await callLLM({ messages, tools: toolDefs, thinkingLevel: session.thinkingLevel, signal }, providerKey);
 
     if (!llmResponse.tool_calls) {
-      log(msg.id, { final: llmResponse.text, toolResults });
+      // An empty reply becomes a plain notice, so the user sees what happened
+      // and the session never stores an empty assistant turn.
+      const finalText = finalReplyText(llmResponse.text);
+      log(msg.id, { final: finalText, toolResults });
 
       // Save assistant reply to session
-      appendToSession(session, { role: "assistant", content: llmResponse.text, ts: Date.now() });
+      appendToSession(session, { role: "assistant", content: finalText, ts: Date.now() });
       saveSession(session);
 
-      return { final: llmResponse.text, toolResults, sessionId: sid };
+      return { final: finalText, toolResults, sessionId: sid };
     }
 
     // Append the assistant message with tool_calls

@@ -361,6 +361,210 @@ async function run() {
     });
   }
 
+  // ─────── malformed cookies and bodies ───────
+  section("malformed cookies and request bodies");
+  {
+    const { parseCookies } = await import("../src/security/auth.js");
+    const { jsonErrorHandler } = await import("../src/security/httpErrors.js");
+
+    await test("a cookie that is not valid percent-encoding is kept as sent, not thrown", async () => {
+      const c = parseCookies("theme=100%; wardyn_auth=%; ok=a%20b");
+      assert.strictEqual(c.theme, "100%");
+      assert.strictEqual(c.wardyn_auth, "%");
+      assert.strictEqual(c.ok, "a b");
+    });
+
+    const app = express();
+    app.use(bodyParser.json({ limit: "1kb" }));
+    app.post("/api/auth/login", (req, res) => res.json({ ok: true, got: req.body }));
+    app.use("/api", requireCsrf);
+    app.get("/api/ping", requireAuth, (_q, s) => s.json({ ok: true }));
+    app.get("/boom", () => { throw new Error("secret internal detail"); });
+    app.use(jsonErrorHandler);
+
+    await withServer(app, async (port) => {
+      await test("a stray % in a cookie gets a plain 401, not a 500 page", async () => {
+        for (const cookie of ["wardyn_auth=%", "theme=100%"]) {
+          const r = await req(port, "GET", "/api/ping", { headers: { cookie } });
+          assert.strictEqual(r.status, 401, cookie);
+          assert.deepStrictEqual(r.body, { ok: false, error: "unauthorized" });
+        }
+      });
+
+      await test("malformed JSON gets a JSON 400, not an HTML error page", async () => {
+        const r = await req(port, "POST", "/api/auth/login", { body: "{bad" });
+        assert.strictEqual(r.status, 400);
+        assert.match(String(r.headers["content-type"]), /^application\/json/);
+        assert.strictEqual(r.body.ok, false);
+        assert.strictEqual(/<html|SyntaxError|at /i.test(r.raw), false);
+      });
+
+      await test("a body over the size limit gets a JSON 413", async () => {
+        const r = await req(port, "POST", "/api/auth/login", { body: { pad: "x".repeat(5000) } });
+        assert.strictEqual(r.status, 413);
+        assert.strictEqual(r.body.ok, false);
+      });
+
+      await test("an uncaught route error gets a JSON 500 with no internals", async () => {
+        const quiet = console.error;
+        console.error = () => {};
+        try {
+          const r = await req(port, "GET", "/boom");
+          assert.strictEqual(r.status, 500);
+          assert.strictEqual(r.body.ok, false);
+          assert.strictEqual(/secret internal detail|at /.test(r.raw), false);
+        } finally {
+          console.error = quiet;
+        }
+      });
+    });
+  }
+
+  // ─────── WebSocket: nothing a client sends may stop the server ───────
+  section("WebSocket frames and cookies");
+  {
+    const { readFrame, attachWebSocket } = await import("../src/channels/websocket.js");
+    const { WebSocket } = await import("ws");
+
+    await test("readFrame turns any bad frame into an error, never a throw", async () => {
+      for (const bad of ["null", "[]", "7", "\"hi\"", "{bad", "{}", JSON.stringify({ type: "message" }),
+        JSON.stringify({ type: "message", text: 5 })]) {
+        const r = readFrame(bad);
+        assert.ok(r.error && !r.frame, bad);
+      }
+      assert.match(readFrame(JSON.stringify({ type: "message", text: "hi", attachmentIds: "abc" })).error!, /attachmentIds/);
+      assert.match(readFrame(JSON.stringify({ type: "message", text: "hi", attachmentIds: [1] })).error!, /attachmentIds/);
+      assert.match(readFrame(JSON.stringify({ type: "message", text: "hi", sessionId: { a: 1 } })).error!, /sessionId/);
+      const good = readFrame(JSON.stringify({ type: "message", text: "hi", sessionId: "s1", attachmentIds: ["a"] }));
+      assert.deepStrictEqual(good.frame, { type: "message", text: "hi", sessionId: "s1", attachmentIds: ["a"] });
+      assert.deepStrictEqual(readFrame(JSON.stringify({ type: "new_session" })).frame, { type: "new_session" });
+    });
+
+    const TOKEN = "test-token-integration-1234567890";
+    const server = http.createServer();
+    attachWebSocket(server, [], () => "", TOKEN);
+    await new Promise<void>(res => server.listen(0, "127.0.0.1", () => res()));
+    const port = (server.address() as any).port;
+
+    const connect = (headers: Record<string, string>, frames: string[]) =>
+      new Promise<{ closed?: number; got: any[] }>((resolve) => {
+        const got: any[] = [];
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["wardyn"], { headers });
+        const finish = (closed?: number) => { try { ws.terminate(); } catch {} resolve({ closed, got }); };
+        ws.on("open", () => { for (const f of frames) ws.send(f); });
+        ws.on("message", (m) => {
+          got.push(JSON.parse(m.toString()));
+          if (got.length === 1 + frames.length) finish();
+        });
+        ws.on("close", (code) => finish(code));
+        ws.on("error", () => finish(-1));
+        setTimeout(() => finish(), 3000);
+      });
+
+    try {
+      await test("a connection with a stray % cookie is refused, and the server keeps running", async () => {
+        const r = await connect({ cookie: "theme=100%" }, []);
+        assert.strictEqual(r.closed, 4001);
+        const again = await connect({ "x-api-token": TOKEN }, []);
+        assert.strictEqual(again.got[0]?.type, "connected");
+      });
+
+      await test("frames of the wrong shape get error frames back", async () => {
+        const r = await connect({ "x-api-token": TOKEN }, [
+          "null",
+          JSON.stringify({ type: "message", text: "hi", attachmentIds: "abc" }),
+        ]);
+        assert.deepStrictEqual(r.got.map(g => g.type), ["connected", "error", "error"]);
+        assert.match(r.got[2].error, /attachmentIds/);
+        const again = await connect({ "x-api-token": TOKEN }, []);
+        assert.strictEqual(again.got[0]?.type, "connected");
+      });
+    } finally {
+      await new Promise(res => server.close(() => res(null)));
+    }
+  }
+
+  // ─────── hub imports go through the approval queue by a plain name only ───────
+  section("hub import names");
+  {
+    const fsMod = await import("fs");
+    const { paths } = await import("../src/paths.js");
+    const { queueImportForApproval } = await import("../src/hub/hubManager.js");
+    const { rejectSkill, approveSkill, getApproval } = await import("../src/security/approvalQueue.js");
+    const { getDb } = await import("../src/db.js");
+    const pendingRoot = paths.skillsPending();
+    const pkg = (name: unknown) => ({
+      formatVersion: 1, name, language: "typescript", description: "t",
+      code: "export async function execute() { return 'x'; }", parameters: {},
+    });
+
+    await test("a package name with a path in it is refused and nothing is written", async () => {
+      const outside = path.join(pendingRoot, "..", "r67_outside");
+      for (const name of ["../r67_outside", "..", ".", "a/b", "a\\b", "C:\\x", "Has-Caps", "", null, 42,
+        "x".repeat(51)]) {
+        const r = await queueImportForApproval(pkg(name));
+        assert.strictEqual(r.status, 400, String(name));
+        assert.strictEqual(r.body.ok, false, String(name));
+      }
+      assert.strictEqual(fsMod.existsSync(outside), false);
+      assert.strictEqual(fsMod.existsSync(pendingRoot) ? fsMod.readdirSync(pendingRoot).length : 0, 0);
+    });
+
+    await test("a package named after a protected built-in skill is refused", async () => {
+      const r = await queueImportForApproval(pkg("exec_skill"));
+      assert.strictEqual(r.status, 400);
+      assert.match(String(r.body.error), /protected/);
+    });
+
+    await test("a plain name is queued under skills_pending and can be rejected", async () => {
+      const r = await queueImportForApproval(pkg("r67_plain_skill"));
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.body.requiresApproval, true);
+      const dir = path.join(pendingRoot, "r67_plain_skill");
+      assert.ok(fsMod.existsSync(path.join(dir, "index.ts")));
+      assert.strictEqual(rejectSkill(String(r.body.approvalId)).ok, true);
+      assert.strictEqual(fsMod.existsSync(dir), false);
+    });
+
+    await test("rejecting or approving an old request with a path in its name touches no folder", async () => {
+      const victim = path.join(pendingRoot, "..", "r67_victim");
+      fsMod.mkdirSync(victim, { recursive: true });
+      fsMod.writeFileSync(path.join(victim, "keep.txt"), "keep");
+      const insert = (id: string) => getDb().prepare(
+        `INSERT INTO approvals (id, type, skill_name, language, description, code, skill_md, parameters, requested_at, status)
+         VALUES (?, 'import', '../r67_victim', 'typescript', 'd', 'c', 'm', '{}', ?, 'pending')`
+      ).run(id, Date.now());
+      insert("r67-legacy-1");
+      insert("r67-legacy-2");
+      assert.strictEqual(approveSkill("r67-legacy-1").ok, false);
+      assert.strictEqual(rejectSkill("r67-legacy-2").ok, true);
+      assert.strictEqual(getApproval("r67-legacy-2")!.status, "rejected");
+      assert.ok(fsMod.existsSync(path.join(victim, "keep.txt")), "the folder outside skills_pending is still there");
+      rejectSkill("r67-legacy-1");
+    });
+  }
+
+  // ─────── sign-in page: where it goes afterwards ───────
+  section("sign-in redirect target");
+  {
+    const fsMod = await import("fs");
+    const html = fsMod.readFileSync(path.join(process.cwd(), "public", "login.html"), "utf8");
+    const m = html.match(/function safeNext\(raw, origin\) \{[\s\S]*?\n    \}\r?\n/);
+
+    await test("after sign-in the page only goes to a path on the same site", async () => {
+      assert.ok(m, "login.html defines safeNext");
+      const safeNext = new Function(`${m![0]}; return safeNext;`)() as (raw: unknown, origin: string) => string;
+      const origin = "http://127.0.0.1:3000";
+      assert.strictEqual(safeNext("/ui/setup.html?x=1#y", origin), "/ui/setup.html?x=1#y");
+      assert.strictEqual(safeNext("/chat", origin), "/chat");
+      for (const bad of [null, "", "javascript:alert(1)", "http://evil.example/", "//evil.example/", "/\\evil.example/",
+        "/\t/evil.example/", "\\\\evil.example", "ui/hub.html", "data:text/html,x"]) {
+        assert.strictEqual(safeNext(bad, origin), "/ui/hub.html", String(bad));
+      }
+      assert.ok(/location\.href = next;/.test(html) && /const next = safeNext\(/.test(html), "the page uses safeNext for its redirect");
+    });
+  }
+
   // ─────── summary ───────
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {

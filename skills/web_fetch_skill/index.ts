@@ -88,6 +88,58 @@ async function assertSafeUrl(raw: string, allowlist?: string[], denylist?: strin
   return parsed;
 }
 
+/* ────────────────────── redirects ────────────────────── */
+
+const MAX_REDIRECTS = 5;
+
+export interface Hop {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: unknown;
+}
+
+/**
+ * Follow up to five redirects by hand. `send` makes one request without
+ * following anything; `check` is run on every redirect target before it is
+ * requested and throws if the address is not allowed. As a browser does, a
+ * 301/302/303 turns the request into a GET without a body (307/308 keep the
+ * method), and Authorization/Cookie headers are dropped when the redirect
+ * leaves the original host.
+ */
+export async function followRedirects<T extends { status: number; headers: any }>(
+  first: Hop,
+  send: (hop: Hop) => Promise<T>,
+  check: (url: string) => Promise<unknown>,
+): Promise<T> {
+  let hop: Hop = first;
+  for (let i = 0; ; i++) {
+    const res = await send(hop);
+    const location = res.headers?.location;
+    if (![301, 302, 303, 307, 308].includes(res.status) || !location) return res;
+    if (i >= MAX_REDIRECTS) throw new Error(`Too many redirects (more than ${MAX_REDIRECTS})`);
+
+    const nextUrl = new URL(String(location), hop.url).toString();
+    await check(nextUrl);
+
+    const keepMethod = res.status === 307 || res.status === 308;
+    const sameHost = new URL(nextUrl).host === new URL(hop.url).host;
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(hop.headers || {})) {
+      const lower = k.toLowerCase();
+      if (!sameHost && (lower === "authorization" || lower === "cookie" || lower === "proxy-authorization")) continue;
+      if (!keepMethod && (lower === "content-type" || lower === "content-length")) continue;
+      headers[k] = v;
+    }
+    hop = {
+      url: nextUrl,
+      method: keepMethod ? hop.method : (hop.method === "HEAD" ? "HEAD" : "GET"),
+      headers,
+      body: keepMethod ? hop.body : undefined,
+    };
+  }
+}
+
 /* ────────────────────── header safety ────────────────────── */
 
 const DANGEROUS_HEADERS = new Set([
@@ -232,19 +284,28 @@ export async function execute(args: any): Promise<string> {
     const effectiveTimeout = Math.min(Number(timeout) || DEFAULT_TIMEOUT, MAX_TIMEOUT);
     const effectiveMaxBody = Math.min(Number(maxBodySize) || DEFAULT_MAX_BODY, ABSOLUTE_MAX_BODY);
 
+    // Redirects are followed here, one hop at a time, so that every address
+    // on the way gets the same check as the first one. (Letting the HTTP
+    // client follow them would let a public page send the request on to a
+    // private address.)
     const res = await withRetry(
       () =>
-        axios({
-          url,
-          method: method.toUpperCase(),
-          headers: safeHeaders,
-          data: body,
-          timeout: effectiveTimeout,
-          maxRedirects: 5,
-          maxContentLength: MAX_CONTENT_LENGTH,
-          responseType: "text",
-          validateStatus: () => true,
-        }),
+        followRedirects(
+          { url, method: method.toUpperCase(), headers: safeHeaders, body },
+          (hop) =>
+            axios({
+              url: hop.url,
+              method: hop.method,
+              headers: hop.headers,
+              data: hop.body,
+              timeout: effectiveTimeout,
+              maxRedirects: 0,
+              maxContentLength: MAX_CONTENT_LENGTH,
+              responseType: "text",
+              validateStatus: () => true,
+            }),
+          (next) => assertSafeUrl(next, allowlist, denylist),
+        ),
       retries,
     );
 

@@ -247,6 +247,156 @@ async function run() {
     assert.strictEqual(usage.isBudgetExceeded(), false, "unset budget never exceeds");
   });
 
+  await test("Fable and Mythos models are priced from the table", () => {
+    // claude-fable-5-2: $8 in / $40 out per 1M
+    const c = usage.estimateCost("claude-fable-5-2", 1_000_000, 1_000_000);
+    assert.ok(typeof c === "number" && Math.abs(c - 48) < 0.001, `got ${c}`);
+    assert.strictEqual(usage.estimateCost("claude-mythos-5-2", 1_000_000, 1_000_000), c);
+    // claude-fable-5-1: $10 in / $50 out; cache reads $0.25
+    const d = usage.estimateCost("claude-fable-5-1", 1_000_000, 1_000_000, 1_000_000, 0);
+    assert.ok(typeof d === "number" && Math.abs(d - 50.25) < 0.001, `got ${d}`);
+  });
+
+  await test("a paid model with no price row still counts toward the daily budget", () => {
+    db.prepare("DELETE FROM llm_usage").run();
+    const quiet = console.warn;
+    console.warn = () => {};
+    try {
+      process.env.LLM_DAILY_BUDGET_USD = "5";
+      usage.recordUsage({
+        ts: Date.now(), provider: "anthropic", model: "claude-some-future-model",
+        promptTokens: 500_000, outputTokens: 500_000, durationMs: 1000, fallbackUsed: false,
+      });
+      const row = db.prepare("SELECT cost_usd FROM llm_usage").get() as any;
+      // Counted at the dearest Claude rates in the table, so never below a known model's cost.
+      const dearestKnown = usage.estimateCost("claude-opus-4-1", 500_000, 500_000)!;
+      assert.ok(row.cost_usd >= dearestKnown, `got ${row.cost_usd}, expected at least ${dearestKnown}`);
+      assert.strictEqual(usage.isBudgetExceeded(), true, "an unknown model must not slip under the budget");
+
+      // Ollama runs locally and stays uncounted; a failed call costs nothing.
+      db.prepare("DELETE FROM llm_usage").run();
+      usage.recordUsage({ ts: Date.now(), provider: "ollama", model: "llama3.1", promptTokens: 9_000_000, outputTokens: 9_000_000, durationMs: 1, fallbackUsed: false });
+      usage.recordUsage({ ts: Date.now(), provider: "openai", durationMs: 1, fallbackUsed: false, error: "boom" });
+      assert.strictEqual(usage.isBudgetExceeded(), false);
+      assert.strictEqual(usage.unknownModelCost("ollama", 1000, 1000), undefined);
+    } finally {
+      console.warn = quiet;
+      delete process.env.LLM_DAILY_BUDGET_USD;
+      db.prepare("DELETE FROM llm_usage").run();
+    }
+  });
+
+  // ─────── empty replies and slow providers ───────
+  section("empty replies and provider timeouts");
+
+  await test("an empty model reply becomes a notice and is never stored as an empty turn", async () => {
+    const guard = await import("../src/orchestrator/replyGuard.js");
+    for (const empty of [null, undefined, "", "  \n "]) {
+      assert.strictEqual(guard.finalReplyText(empty), guard.EMPTY_REPLY_NOTICE);
+    }
+    assert.strictEqual(guard.finalReplyText("Hello"), "Hello");
+    // A session saved by an earlier version can hold an empty assistant turn: it is not replayed.
+    const turns = guard.replayableTurns([
+      { role: "user", content: "one" },
+      { role: "assistant", content: null },
+      { role: "assistant", content: "" },
+      { role: "tool", content: "x" },
+      { role: "user", content: "two" },
+      { role: "assistant", content: "answer" },
+    ]);
+    assert.deepStrictEqual(turns.map(t => t.content), ["one", "two", "answer"]);
+  });
+
+  await test("the agent loop stores the notice when the model returns no text", async () => {
+    const axios = (await import("axios")).default;
+    const savedAdapter = axios.defaults.adapter;
+    const { paths } = await import("../src/paths.js");
+    const seen: any[] = [];
+    // Stand-in for Ollama's HTTP API: first an empty reply, then a normal one.
+    axios.defaults.adapter = async (config: any) => {
+      const body = JSON.parse(config.data);
+      seen.push(body.messages);
+      const content = seen.length === 1 ? null : "second answer";
+      return { data: { choices: [{ message: { role: "assistant", content } }] }, status: 200, statusText: "OK", headers: {}, config } as any;
+    };
+    try {
+      const { runAgentLoop } = await import("../src/orchestrator/agentLoop.js");
+      const guard = await import("../src/orchestrator/replyGuard.js");
+      const { setProviderName } = await import("../src/llm/router.js");
+      setProviderName("ollama");
+      const mk = (text: string) => ({ id: `r67-${Date.now()}-${Math.random()}`, channel: "websocket", userId: "r67", text, ts: Date.now() });
+      const first = await runAgentLoop(mk("hello") as any, [], "ollama-local", { sessionId: "r67-empty-reply" });
+      assert.strictEqual(first.final, guard.EMPTY_REPLY_NOTICE);
+      const second = await runAgentLoop(mk("again") as any, [], "ollama-local", { sessionId: "r67-empty-reply" });
+      assert.strictEqual(second.final, "second answer");
+      // What was replayed on the second turn holds no empty assistant turn.
+      const replayed = seen[1].filter((m: any) => m.role === "assistant");
+      assert.ok(replayed.length >= 1 && replayed.every((m: any) => typeof m.content === "string" && m.content.trim()), JSON.stringify(replayed));
+    } finally {
+      axios.defaults.adapter = savedAdapter;
+      // Put the provider choice back to the default for the tests that follow.
+      rmSync(paths.config("provider.json"), { force: true });
+    }
+  });
+
+  await test("OpenAI and Anthropic calls carry a time limit, and a timeout reads plainly", async () => {
+    const axios = (await import("axios")).default;
+    const { llmTimeoutMs, explainTimeout } = await import("../src/llm/timeout.js");
+    const savedAdapter = axios.defaults.adapter;
+    const savedEnv = process.env.LLM_TIMEOUT_SECONDS;
+    try {
+      delete process.env.LLM_TIMEOUT_SECONDS;
+      assert.strictEqual(llmTimeoutMs(), 300_000);
+      process.env.LLM_TIMEOUT_SECONDS = "nonsense";
+      assert.strictEqual(llmTimeoutMs(), 300_000);
+      process.env.LLM_TIMEOUT_SECONDS = "45";
+      assert.strictEqual(llmTimeoutMs(), 45_000);
+
+      const timeouts: Record<string, number> = {};
+      axios.defaults.adapter = async (config: any) => {
+        timeouts[new URL(config.url).host] = config.timeout;
+        const err: any = new Error(`timeout of ${config.timeout}ms exceeded`);
+        err.code = "ECONNABORTED";
+        throw err;
+      };
+      const { openaiProvider } = await import("../src/llm/providers/openai.js");
+      const { anthropicProvider } = await import("../src/llm/providers/anthropic.js");
+      const quiet = console.error;
+      console.error = () => {};
+      try {
+        const payload: any = { messages: [{ role: "user", content: "hi" }] };
+        await assert.rejects(openaiProvider.callLLM(payload, "k"), /OpenAI did not answer within 45 seconds/);
+        await assert.rejects(anthropicProvider.callLLM(payload, "k"), /Anthropic did not answer within 45 seconds/);
+      } finally {
+        console.error = quiet;
+      }
+      assert.deepStrictEqual(timeouts, { "api.openai.com": 45_000, "api.anthropic.com": 45_000 });
+
+      // Other errors pass through untouched.
+      const other = new Error("Request failed with status code 401");
+      assert.strictEqual(explainTimeout(other, "OpenAI"), other);
+    } finally {
+      axios.defaults.adapter = savedAdapter;
+      if (savedEnv === undefined) delete process.env.LLM_TIMEOUT_SECONDS; else process.env.LLM_TIMEOUT_SECONDS = savedEnv;
+    }
+  });
+
+  // ─────── backup and restore follow DATA_DIR ───────
+  section("backup paths");
+
+  await test("backup and restore use the server's folders under DATA_DIR", async () => {
+    const { statePaths } = await import("../scripts/statePaths.js");
+    const { paths } = await import("../src/paths.js");
+    const s = statePaths();
+    assert.strictEqual(s.root, TMP);
+    assert.strictEqual(s.db, path.join(TMP, "secureclaw.db"));
+    assert.strictEqual(s.db, paths.data("secureclaw.db"));
+    assert.strictEqual(s.config, path.join(TMP, "config"));
+    assert.strictEqual(s.memory, path.join(TMP, "memory"));
+    assert.strictEqual(s.backups, path.join(TMP, "backups"));
+    assert.strictEqual(s.skills, path.join(process.cwd(), "skills"));
+  });
+
   // ─────── SSRF safeLookup ───────
   section("SSRF safeLookup");
 

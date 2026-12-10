@@ -329,7 +329,11 @@ document.getElementById('importBtn').addEventListener('click', async () => {
     }
 
     const j = await r.json();
-    if (j.ok) {
+    if (j.ok && j.requiresApproval) {
+      setMsg('importMsg', 'Sent for approval. It is not installed yet: review it on the Approvals page.', true);
+      pendingFile = null;
+      document.getElementById('fileName').textContent = '';
+    } else if (j.ok) {
       setMsg('importMsg', 'Skill imported and installed successfully', true);
       pendingFile = null;
       document.getElementById('fileName').textContent = '';

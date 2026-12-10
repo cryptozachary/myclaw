@@ -37,7 +37,7 @@ export const parameters = {
     side: {
       type: "string",
       enum: ["buy", "sell"],
-      description: "Order side: buy or sell.",
+      description: "Order side: buy or sell. Any other value is refused.",
     },
     size: {
       type: "number",
@@ -70,7 +70,7 @@ export const parameters = {
     // -- Stop loss / take profit --
     trigger_price: {
       type: "number",
-      description: "Trigger price for stop-loss or take-profit orders.",
+      description: "Trigger price for stop-loss or take-profit orders. Must be sent together with tp_sl; without it the order is refused.",
     },
     tp_sl: {
       type: "string",
@@ -167,16 +167,85 @@ function r(n: number | null | undefined, dec = 6): number | null {
   return Math.round(n * 10 ** dec) / 10 ** dec;
 }
 
+// =================== Argument and reply checks ===================
+
+/**
+ * Read the order side. "buy"/"sell" in any letter case ("long" and "short"
+ * mean the same); anything else is an error. A side that is not understood
+ * must never fall through to a sell.
+ */
+export function parseSide(side: unknown): "buy" | "sell" {
+  const s = typeof side === "string" ? side.trim().toLowerCase() : "";
+  if (s === "buy" || s === "long") return "buy";
+  if (s === "sell" || s === "short") return "sell";
+  throw new Error(`side must be "buy" or "sell" (got ${JSON.stringify(side ?? null)}). Nothing was sent.`);
+}
+
+/**
+ * Read the stop-loss / take-profit pair. Both `trigger_price` and `tp_sl`
+ * must be given together; one without the other is an error, because the
+ * order would otherwise go out as an ordinary order at the current price.
+ * Returns null for an ordinary order.
+ */
+export function parseTrigger(args: any): { triggerPx: number; tpsl: "tp" | "sl" } | null {
+  const hasPrice = args?.trigger_price !== undefined && args?.trigger_price !== null && args?.trigger_price !== "";
+  const hasKind = args?.tp_sl !== undefined && args?.tp_sl !== null && args?.tp_sl !== "";
+  if (!hasPrice && !hasKind) return null;
+  if (hasPrice && !hasKind) {
+    throw new Error('trigger_price needs tp_sl ("sl" for a stop loss, "tp" for a take profit). Nothing was sent.');
+  }
+  if (!hasPrice && hasKind) {
+    throw new Error("tp_sl needs trigger_price. Nothing was sent.");
+  }
+  const kind = typeof args.tp_sl === "string" ? args.tp_sl.trim().toLowerCase() : "";
+  if (kind !== "tp" && kind !== "sl") {
+    throw new Error(`tp_sl must be "tp" or "sl" (got ${JSON.stringify(args.tp_sl)}). Nothing was sent.`);
+  }
+  const px = Number(args.trigger_price);
+  if (!Number.isFinite(px) || px <= 0) {
+    throw new Error(`trigger_price must be a number above 0 (got ${JSON.stringify(args.trigger_price)}). Nothing was sent.`);
+  }
+  return { triggerPx: px, tpsl: kind };
+}
+
+/**
+ * The exchange's own refusal, if its reply carries one: a top-level
+ * `status: "err"`, or an `error` on the first per-order status. Returns null
+ * when the reply holds no refusal.
+ */
+export function exchangeError(reply: any): string | null {
+  if (reply && typeof reply === "object" && reply.status === "err") {
+    const detail = reply.response;
+    return typeof detail === "string" && detail ? detail : JSON.stringify(detail ?? "the exchange refused the request");
+  }
+  const first = reply?.response?.data?.statuses?.[0];
+  if (first && typeof first === "object" && first.error) return String(first.error);
+  return null;
+}
+
+const NOT_UNDERSTOOD =
+  "The exchange's reply was not understood, so it is not known whether this went through. Check open_orders and positions before trying again.";
+
+/** Test hook: use a stand-in SDK instead of connecting to the exchange. */
+export function __setSdkForTests(fake: any, address = ""): void {
+  sdk = fake;
+  sdkAddress = address;
+}
+
 // =================== Handlers ===================
 
 async function handlePlaceOrder(args: any): Promise<string> {
-  const { sdk, address } = await initSDK();
+  // Check the arguments before anything is loaded or sent.
   const symbol = (args.symbol ?? "").toUpperCase();
   if (!symbol) throw new Error("symbol is required for place_order");
-  if (!args.side) throw new Error("side (buy/sell) is required");
+  if (args.side === undefined || args.side === null || args.side === "") throw new Error("side (buy/sell) is required");
   if (!args.size || args.size <= 0) throw new Error("size must be > 0");
+  const side = parseSide(args.side);
+  const trigger = parseTrigger(args);
 
-  const isBuy = args.side === "buy";
+  const { sdk, address } = await initSDK();
+
+  const isBuy = side === "buy";
   const isMarket = args.order_type === "market";
   const isSpot = args.market_type === "spot";
   const reduceOnly = args.reduce_only ?? false;
@@ -201,7 +270,7 @@ async function handlePlaceOrder(args: any): Promise<string> {
 
   let orderResult: any;
 
-  if (args.trigger_price && args.tp_sl) {
+  if (trigger) {
     // Trigger order (SL/TP)
     orderResult = await sdk.exchange.placeOrder({
       coin,
@@ -211,8 +280,8 @@ async function handlePlaceOrder(args: any): Promise<string> {
       order_type: {
         trigger: {
           isMarket: true,
-          triggerPx: args.trigger_price.toString(),
-          tpsl: args.tp_sl,
+          triggerPx: trigger.triggerPx.toString(),
+          tpsl: trigger.tpsl,
         },
       },
       reduce_only: true,
@@ -228,12 +297,12 @@ async function handlePlaceOrder(args: any): Promise<string> {
     });
   }
 
-  const status = orderResult?.response?.data?.statuses?.[0];
-  if (!status) return JSON.stringify({ ok: true, raw: orderResult });
+  // A refusal from the exchange is a failure, never a success.
+  const refused = exchangeError(orderResult);
+  if (refused) return JSON.stringify({ ok: false, error: refused });
 
-  if (status.error) {
-    return JSON.stringify({ ok: false, error: status.error });
-  }
+  const status = orderResult?.response?.data?.statuses?.[0];
+  if (!status) return JSON.stringify({ ok: false, error: NOT_UNDERSTOOD, raw: orderResult ?? null });
 
   if (status.filled) {
     return JSON.stringify({
@@ -243,7 +312,7 @@ async function handlePlaceOrder(args: any): Promise<string> {
       filledSize: status.filled.totalSz,
       avgPrice: status.filled.avgPx,
       symbol,
-      side: args.side,
+      side,
       type: isMarket ? "market" : "limit",
       market: isSpot ? "spot" : "perp",
     });
@@ -255,7 +324,7 @@ async function handlePlaceOrder(args: any): Promise<string> {
       status: "resting",
       orderId: status.resting.oid,
       symbol,
-      side: args.side,
+      side,
       price: limitPx,
       size: args.size,
       type: "limit",
@@ -276,6 +345,11 @@ async function handleCancelOrder(args: any): Promise<string> {
     : `${args.symbol.toUpperCase()}-PERP`;
 
   const result = await sdk.exchange.cancelOrder({ coin, o: args.order_id });
+  const refused = exchangeError(result);
+  if (refused) return JSON.stringify({ ok: false, error: refused, orderId: args.order_id });
+  if (!result?.response?.data?.statuses?.length) {
+    return JSON.stringify({ ok: false, error: NOT_UNDERSTOOD, orderId: args.order_id, raw: result ?? null });
+  }
   return JSON.stringify({ ok: true, cancelled: args.order_id, result });
 }
 
@@ -292,15 +366,17 @@ async function handleCancelAll(args: any): Promise<string> {
 
   for (const order of openOrders) {
     try {
-      await sdk.exchange.cancelOrder({ coin: order.coin, o: order.oid });
-      cancelled++;
+      const result = await sdk.exchange.cancelOrder({ coin: order.coin, o: order.oid });
+      const refused = exchangeError(result);
+      if (refused) errors.push(`${order.coin} #${order.oid}: ${refused}`);
+      else cancelled++;
     } catch (err: any) {
       errors.push(`${order.coin} #${order.oid}: ${err.message}`);
     }
   }
 
   return JSON.stringify({
-    ok: true,
+    ok: errors.length === 0,
     cancelled,
     total: openOrders.length,
     errors: errors.length > 0 ? errors : undefined,
@@ -468,6 +544,8 @@ async function handleSetLeverage(args: any): Promise<string> {
     isCross,
     leverage: args.leverage,
   });
+  const refused = exchangeError(result);
+  if (refused) return JSON.stringify({ ok: false, error: refused, symbol });
 
   // Look up current position to show updated liquidation price
   let position: any = null;
@@ -510,6 +588,8 @@ async function handleTransfer(args: any): Promise<string> {
     amount: args.amount.toString(),
     toPerp,
   });
+  const refused = exchangeError(result);
+  if (refused) return JSON.stringify({ ok: false, error: refused });
 
   return JSON.stringify({
     ok: true,

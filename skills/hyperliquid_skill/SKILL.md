@@ -60,15 +60,15 @@ Set via: Setup page > Skill Secrets > hyperliquid_skill
 |-------|------|-------------|
 | `action` | string | Required. One of the actions above. |
 | `symbol` | string | Trading symbol: BTC, ETH, SOL, etc. |
-| `side` | string | buy or sell |
+| `side` | string | buy or sell (any letter case; long and short mean the same). Any other value is refused and nothing is sent. |
 | `size` | number | Order size in base asset units |
 | `price` | number | Limit price (required for limit orders) |
 | `order_type` | string | limit (default) or market |
 | `tif` | string | Gtc, Ioc, or Alo |
 | `reduce_only` | boolean | Reduce-only order (default: false) |
 | `market_type` | string | perp (default) or spot |
-| `trigger_price` | number | Trigger price for SL/TP |
-| `tp_sl` | string | tp (take profit) or sl (stop loss) |
+| `trigger_price` | number | Trigger price for SL/TP. Must be sent together with `tp_sl`; one without the other is refused and nothing is sent. |
+| `tp_sl` | string | tp (take profit) or sl (stop loss). Must be sent together with `trigger_price`. |
 | `order_id` | number | Order ID for cancel/status |
 | `leverage` | number | Leverage multiplier (1-200) |
 | `margin_mode` | string | cross (default) or isolated |

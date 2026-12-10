@@ -1,4 +1,5 @@
 import { execFile } from "child_process";
+import { mkdirSync } from "fs";
 import path from "path";
 
 export const parameters = {
@@ -52,6 +53,19 @@ function safeRepoPath(relPath?: string): string {
   return resolved;
 }
 
+/* ────────────────────── argument safety ────────────────────── */
+
+/**
+ * A branch, ref or file name handed to git must not start with "-": git would
+ * read it as an option (for example `--output=<file>` makes `git show` write
+ * a file anywhere).
+ */
+function plainArg(value: unknown, what: string): string {
+  if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
+  if (value.startsWith("-")) throw new Error(`${what} must not start with "-"`);
+  return value;
+}
+
 /* ────────────────────── execute ────────────────────── */
 
 export async function execute(args: any): Promise<string> {
@@ -84,14 +98,14 @@ export async function execute(args: any): Promise<string> {
 
       case "diff": {
         gitArgs = ["diff", "--stat"];
-        if (args.filePath) gitArgs.push("--", args.filePath);
+        if (args.filePath) gitArgs.push("--", plainArg(args.filePath, "filePath"));
         break;
       }
 
       case "branch": {
         if (args.branch) {
           // Create branch
-          gitArgs = ["branch", args.branch];
+          gitArgs = ["branch", plainArg(args.branch, "branch")];
         } else {
           // List branches
           gitArgs = ["branch", "-a", "--no-color"];
@@ -101,7 +115,9 @@ export async function execute(args: any): Promise<string> {
 
       case "checkout": {
         if (!args.branch) throw new Error("branch is required for checkout");
-        gitArgs = args.createBranch ? ["checkout", "-b", args.branch] : ["checkout", args.branch];
+        const branch = plainArg(args.branch, "branch");
+        // The trailing "--" tells git the name is a branch, never a file path.
+        gitArgs = args.createBranch ? ["checkout", "-b", branch] : ["checkout", branch, "--"];
         break;
       }
 
@@ -110,7 +126,7 @@ export async function execute(args: any): Promise<string> {
         if (!files || !Array.isArray(files) || files.length === 0) {
           throw new Error("files array is required for add (use ['.'] for all)");
         }
-        gitArgs = ["add", ...files];
+        gitArgs = ["add", "--", ...files.map((f: unknown) => plainArg(f, "each file"))];
         break;
       }
 
@@ -146,13 +162,13 @@ export async function execute(args: any): Promise<string> {
 
       case "blame": {
         if (!args.filePath) throw new Error("filePath is required for blame");
-        gitArgs = ["blame", "--porcelain", args.filePath];
+        gitArgs = ["blame", "--porcelain", "--", plainArg(args.filePath, "filePath")];
         break;
       }
 
       case "show": {
-        const ref = args.ref || "HEAD";
-        gitArgs = ["show", "--stat", "--no-color", ref];
+        const ref = plainArg(args.ref || "HEAD", "ref");
+        gitArgs = ["show", "--stat", "--no-color", ref, "--"];
         break;
       }
 
@@ -177,9 +193,31 @@ export async function execute(args: any): Promise<string> {
 
 /* ────────────────────── helpers ────────────────────── */
 
+// What git needs from the environment to run; Wardyn's secrets and provider
+// keys are left out, since a repository's hooks run with git's environment.
+const GIT_ENV_KEEP = new Set([
+  "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
+  "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+  "PROGRAMFILES", "PROGRAMDATA", "LANG", "LC_ALL",
+]);
+
+export function gitEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(source)) {
+    if (GIT_ENV_KEEP.has(key.toUpperCase())) env[key] = source[key];
+  }
+  // Stop git from walking up out of the sandbox. Without this, running in a
+  // sandbox folder that is not a repository makes git act on the repository
+  // above it, which is Wardyn's own checkout when Wardyn runs from a clone.
+  env.GIT_CEILING_DIRECTORIES = path.dirname(path.resolve(SANDBOX_DIR));
+  env.GIT_TERMINAL_PROMPT = "0";
+  return env;
+}
+
 function runGit(args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { timeout: TIMEOUT, maxBuffer: 5 * 1024 * 1024, cwd }, (err, stdout, stderr) => {
+    mkdirSync(SANDBOX_DIR, { recursive: true });
+    execFile("git", args, { timeout: TIMEOUT, maxBuffer: 5 * 1024 * 1024, cwd, env: gitEnv() }, (err, stdout, stderr) => {
       if (err) {
         const msg = stderr?.trim() || err.message;
         return reject(new Error(msg));

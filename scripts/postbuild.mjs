@@ -30,3 +30,22 @@ await copyAssets(
   path.join(REPO, "dist", "electron", "assets"),
   [".ico", ".png"],
 );
+
+// Each skill's SKILL.md is its description: what the Skills page shows and
+// what the model is told the tool does. tsc does not copy it, and without it
+// every built-in skill is described only as "Skill at <name>".
+let skillDocs = 0;
+for (const entry of await fs.readdir(path.join(REPO, "skills"), { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const src = path.join(REPO, "skills", entry.name, "SKILL.md");
+  const dstDir = path.join(REPO, "dist", "skills", entry.name);
+  try {
+    await fs.access(src);
+    await fs.access(dstDir);
+  } catch {
+    continue;
+  }
+  await fs.copyFile(src, path.join(dstDir, "SKILL.md"));
+  skillDocs++;
+}
+console.log(`  copied ${skillDocs} SKILL.md files`);

@@ -6,11 +6,14 @@
  *   npm run restore -- --from backups/secureclaw-2026-04-15-120000
  *   npm run restore -- --from <dir> --force
  */
+import "dotenv/config"; // read .env as the server does, so DATA_DIR and PORT set there are seen
 import { promises as fs, existsSync, readdirSync, statSync } from "fs";
 import path from "path";
 import net from "net";
+import { statePaths } from "./statePaths.js";
 
-const REPO = process.cwd();
+// The same folders the server uses: DATA_DIR when set, else the current folder.
+const STATE = statePaths();
 
 function portOpen(port: number, host = "127.0.0.1"): Promise<boolean> {
   return new Promise(resolve => {
@@ -53,15 +56,18 @@ async function main() {
   const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
   console.log(`Restoring from backup dated ${manifest.createdAt}`);
 
+  // The check looks at PORT (from the environment or .env, default 3000). A
+  // server started on another port is not seen: stop Wardyn before restoring.
   const port = Number(process.env.PORT) || 3000;
   if (await portOpen(port) && !force) {
     console.error(`Server appears to be running on :${port}. Stop it first or pass --force.`);
     process.exit(1);
   }
+  console.log(`Restoring into ${STATE.root} (checked that nothing answers on port ${port}).`);
 
   const dbSrc = path.join(src, "secureclaw.db");
   if (existsSync(dbSrc)) {
-    const dbDst = path.join(REPO, "data", "secureclaw.db");
+    const dbDst = STATE.db;
     await fs.mkdir(path.dirname(dbDst), { recursive: true });
     // Move existing db aside
     if (existsSync(dbDst)) await fs.rename(dbDst, dbDst + ".pre-restore-" + Date.now());
@@ -69,10 +75,13 @@ async function main() {
     console.log(`  db: ${statSync(dbDst).size} bytes`);
   }
 
+  const targets: Record<string, string> = {
+    config: STATE.config, memory: STATE.memory, skills: STATE.skills, logs: STATE.logs,
+  };
   for (const sub of ["config", "memory", "skills", "logs"]) {
     const s = path.join(src, sub);
     if (!existsSync(s)) continue;
-    const n = await copyDir(s, path.join(REPO, sub));
+    const n = await copyDir(s, targets[sub]);
     console.log(`  ${sub}: ${n} files`);
   }
 

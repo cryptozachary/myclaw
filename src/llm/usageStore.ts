@@ -62,6 +62,12 @@ const DEFAULT_PRICES: Record<string, PriceRow> = {
 
   // ───── Anthropic Claude family (USD / 1M tokens, 5m-TTL cache writes) ─────
   // Source: https://platform.claude.com/docs/en/about-claude/pricing
+  "claude-fable-5-2":   { input: 8.00,  cachedInput: 0.20, cacheWrite: 10.00, output: 40.00 },
+  "claude-mythos-5-2":  { input: 8.00,  cachedInput: 0.20, cacheWrite: 10.00, output: 40.00 },
+  "claude-fable-5-1":   { input: 10.00, cachedInput: 0.25, cacheWrite: 12.50, output: 50.00 },
+  "claude-mythos-5-1":  { input: 10.00, cachedInput: 0.25, cacheWrite: 12.50, output: 50.00 },
+  "claude-fable-5":     { input: 10.00, cachedInput: 1.00, cacheWrite: 12.50, output: 50.00 },
+  "claude-mythos-5":    { input: 10.00, cachedInput: 1.00, cacheWrite: 12.50, output: 50.00 },
   "claude-opus-5-5":    { input: 4.00,  cachedInput: 0.20, cacheWrite: 5.00,  output: 20.00 },
   "claude-opus-5":      { input: 5.00,  cachedInput: 0.50, cacheWrite: 6.25,  output: 25.00 },
   "claude-sonnet-5-5":  { input: 2.00,  cachedInput: 0.10, cacheWrite: 2.50,  output: 10.00 },
@@ -155,15 +161,46 @@ export function estimateCost(
   );
 }
 
+const warnedUnknownModels = new Set<string>();
+
+/**
+ * Cost for a paid call whose model has no row in the price table. Counting it
+ * as $0 would let LLM_DAILY_BUDGET_USD be passed without ever stopping, so the
+ * call is counted at the dearest input and output rates in the table for that
+ * provider's models, with no cache discount. The budget then errs toward
+ * stopping early; add the model to config/llm-pricing.json for exact figures.
+ * Ollama runs on the user's own machine and stays uncounted.
+ */
+export function unknownModelCost(provider: string, inTokens: number, outTokens: number): number | undefined {
+  const prefix = provider === "anthropic" ? "claude-" : provider === "openai" ? "gpt-" : null;
+  if (!prefix) return undefined;
+  let maxIn = 0, maxOut = 0;
+  for (const [name, row] of Object.entries(getPrices())) {
+    if (!name.startsWith(prefix)) continue;
+    maxIn = Math.max(maxIn, row.input, row.longInput ?? 0, row.cacheWrite ?? 0);
+    maxOut = Math.max(maxOut, row.output, row.longOutput ?? 0);
+  }
+  return (Math.max(0, inTokens) / 1_000_000) * maxIn + (Math.max(0, outTokens) / 1_000_000) * maxOut;
+}
+
 export function recordUsage(r: UsageRecord): void {
   try {
-    const cost = estimateCost(
+    let cost = estimateCost(
       r.model,
       r.promptTokens ?? 0,
       r.outputTokens ?? 0,
       r.cachedTokens ?? 0,
       r.cacheWriteTokens ?? 0,
     );
+    const tokens = (r.promptTokens ?? 0) + (r.outputTokens ?? 0);
+    if (cost === undefined && !r.error && tokens > 0) {
+      cost = unknownModelCost(r.provider, r.promptTokens ?? 0, r.outputTokens ?? 0);
+      const label = r.model ?? "(no model name in the reply)";
+      if (cost !== undefined && !warnedUnknownModels.has(label)) {
+        warnedUnknownModels.add(label);
+        console.warn(`[usage] No price for model "${label}"; counting it at the highest ${r.provider} rate in the table. Add it to config/llm-pricing.json for exact costs.`);
+      }
+    }
     getDb().prepare(
       `INSERT INTO llm_usage
          (ts, provider, model, session_id, channel, prompt_tokens, output_tokens,

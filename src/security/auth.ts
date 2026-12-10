@@ -69,7 +69,12 @@ export function clearSessionCookie(res: Response) {
   res.append("Set-Cookie", `${CSRF_COOKIE}=; Path=/; Max-Age=0`);
 }
 
-function parseCookies(header: string | undefined): Record<string, string> {
+/**
+ * Parse a Cookie header. A value that is not valid percent-encoding (a stray
+ * "%", which any other app on the same host name can set) is kept as it was
+ * sent instead of throwing: it simply will not match a session.
+ */
+export function parseCookies(header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
   for (const part of header.split(";")) {
@@ -77,7 +82,8 @@ function parseCookies(header: string | undefined): Record<string, string> {
     if (idx < 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
+    if (!k) continue;
+    try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
   }
   return out;
 }

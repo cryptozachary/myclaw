@@ -28,6 +28,16 @@ export function sanitizeName(name: string): string {
     .slice(0, 50);
 }
 
+/**
+ * True only for a name that is already a plain skill folder name: lower-case
+ * letters, digits and underscores. Anything with a path separator, a dot or
+ * other characters is refused, so a name can never point outside a skills
+ * folder.
+ */
+export function isPlainSkillName(name: unknown): name is string {
+  return typeof name === "string" && /^[a-z0-9_]{1,50}$/.test(name);
+}
+
 export function skillExists(name: string): boolean {
   return existsSync(path.join(SKILLS_DIR, name));
 }

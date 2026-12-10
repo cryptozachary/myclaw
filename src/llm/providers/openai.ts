@@ -2,6 +2,7 @@ import axios from "axios";
 import { readFileSync, existsSync } from "fs";
 import type { LLMProvider, CallPayload, LLMResponse } from "../types.js";
 import { paths } from "../../paths.js";
+import { llmTimeoutMs, explainTimeout } from "../timeout.js";
 
 const MODELS_PATH = paths.config("models.json");
 
@@ -44,11 +45,11 @@ export const openaiProvider: LLMProvider = {
           }
         })) : undefined,
         ...(useEffort ? { reasoning_effort: reasoningEffort } : {}),
-      }, { headers: { Authorization: `Bearer ${apiKey}` }, signal: payload.signal });
+      }, { headers: { Authorization: `Bearer ${apiKey}` }, signal: payload.signal, timeout: llmTimeoutMs() });
     } catch (err: any) {
       const detail = err.response?.data?.error?.message || err.response?.data || err.message;
       console.error(`[openai] API error (model=${model}):`, detail);
-      throw err;
+      throw explainTimeout(err, "OpenAI");
     }
 
     const choice = res.data.choices[0].message;

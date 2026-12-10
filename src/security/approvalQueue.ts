@@ -10,7 +10,7 @@ import { existsSync, writeFileSync, mkdirSync, rmSync } from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import type { BuilderResult } from "../builder/types.js";
-import { writeSkill } from "../builder/skillWriter.js";
+import { writeSkill, isPlainSkillName } from "../builder/skillWriter.js";
 import type { ASTWarning } from "./astAnalyzer.js";
 import { getDb } from "../db.js";
 import { paths } from "../paths.js";
@@ -77,6 +77,11 @@ export function submitForApproval(
   astWarnings?: ASTWarning[],
   author?: string
 ): ApprovalRequest {
+  // The name becomes a folder under skills_pending/ (and later skills/), so it
+  // must be a plain skill name. Refuse anything else before touching the disk.
+  if (!isPlainSkillName(result.name)) {
+    throw new Error("Invalid skill name: use lower-case letters, digits and underscores only (at most 50 characters).");
+  }
   ensurePendingDir();
 
   const id = randomUUID();
@@ -130,6 +135,9 @@ export function approveSkill(approvalId: string): { ok: boolean; error?: string 
     return { ok: false, error: `Skill is already ${request.status}` };
   }
 
+  if (!isPlainSkillName(request.skillName)) {
+    return { ok: false, error: "This request has an invalid skill name and cannot be installed. Reject it." };
+  }
   const pendingDir = path.join(PENDING_DIR, request.skillName);
   if (!existsSync(pendingDir)) {
     return { ok: false, error: "Pending skill files not found on disk" };
@@ -173,8 +181,13 @@ export function rejectSkill(approvalId: string, reason?: string): { ok: boolean;
     return { ok: false, error: `Skill is already ${row.status}` };
   }
 
-  const pendingDir = path.join(PENDING_DIR, row.skill_name);
-  try { rmSync(pendingDir, { recursive: true, force: true }); } catch {}
+  // Only ever delete a folder directly under skills_pending/. A request saved
+  // by an older version may carry a name that points elsewhere; mark it
+  // rejected and leave the disk alone.
+  if (isPlainSkillName(row.skill_name)) {
+    const pendingDir = path.join(PENDING_DIR, row.skill_name);
+    try { rmSync(pendingDir, { recursive: true, force: true }); } catch {}
+  }
 
   db.prepare("UPDATE approvals SET status = 'rejected', reviewed_at = ?, reject_reason = ? WHERE id = ?")
     .run(Date.now(), reason ?? null, approvalId);
