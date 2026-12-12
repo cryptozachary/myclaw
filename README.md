@@ -336,10 +336,12 @@ Features that matter for single-operator production use:
   with no row in the table is counted at the highest rate listed for that
   provider, so the budget stops early instead of never; Ollama calls are not
   counted.
-- **SSRF + DNS-rebinding** — `checkSSRF` + `safeLookup` together close the
-  TOCTOU window by ensuring the socket connects to the same address that
-  was validated. Used by hub skill imports and any outbound fetch routed
-  through the SSRF guard.
+- **SSRF checks** — web fetch and hub imports from a URL refuse private,
+  local and cloud-metadata addresses, and look the host name up before
+  connecting. The address is not checked again at connect time, so this does
+  not stop DNS rebinding (a name that changes its address in between). Web
+  fetch checks every redirect; a hub import does not check redirects yet, so
+  import only from addresses you trust.
 - **Backup integrity** — `npm run backup` writes a SHA-256 checksum for
   every file into the manifest and runs `PRAGMA quick_check` on the DB
   snapshot immediately after writing. Validation failure exits code 2, so
