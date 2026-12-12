@@ -128,22 +128,93 @@ export function getHeartbeatHealth(): HeartbeatJobStatus[] {
   return out;
 }
 
-/* ────────── cron_skill integration ────────── */
+/* ────────── cron_skill and reminder_skill integration ────────── */
 
-let checkDueJobsFn: (() => Promise<any[]>) | null = null;
+/** What the two skills hand over when asked what is due. */
+export interface ScheduleSources {
+  checkDueJobs?: () => Promise<any[]>;
+  takeDueReminders?: () => Promise<{ id: string; message: string; dueAt: string }[]>;
+}
 
-async function loadCronChecker(): Promise<void> {
-  if (checkDueJobsFn) return;
+const sources: ScheduleSources = {};
+
+async function loadSkillExport(skills: SkillMeta[], skill: string, name: keyof ScheduleSources): Promise<void> {
+  if (sources[name]) return;
   try {
-    const cronSkillPath = path.join(process.cwd(), "dist", "skills", "cron_skill", "index.js");
-    const srcPath = path.join(process.cwd(), "skills", "cron_skill", "index.js");
-    const target = existsSync(cronSkillPath) ? cronSkillPath : existsSync(srcPath) ? srcPath : null;
+    const dirs = [
+      path.join(process.cwd(), "dist", "skills", skill),
+      path.join(process.cwd(), "skills", skill),
+      // The packaged desktop app keeps its skills outside the working folder.
+      skills.find(s => s.name === skill)?.path,
+    ];
+    const target = dirs.filter((d): d is string => !!d).map(d => path.join(d, "index.js")).find(p => existsSync(p));
     if (!target) return;
     // Use file:// URL for cross-platform ESM dynamic import compatibility
     const mod = await import(pathToFileURL(target).href);
-    if (mod?.checkDueJobs) checkDueJobsFn = mod.checkDueJobs;
+    if (mod?.[name]) sources[name] = mod[name];
   } catch (err) {
-    console.warn(`Failed to load cron_skill: ${(err as Error).message}`);
+    console.warn(`Failed to load ${skill}: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Run what is due now: reminders, then cron jobs. Everything that ran is
+ * recorded, so it shows under Recent Runs on the Heartbeat page. One job that
+ * fails does not stop the others.
+ */
+export async function runScheduledChecks(
+  skills: SkillMeta[],
+  getApiKey: () => string,
+  due: ScheduleSources,
+  onResult?: (job: HeartbeatJob, result: any) => void
+): Promise<void> {
+  const record = (job: string, reason: string, prompt: string, startMs: number, result: string | null, error?: string) =>
+    logTriage({
+      ts: Date.now(), job, mode: "fixed", acted: true, reason, prompt: prompt.slice(0, 5000),
+      durationMs: Date.now() - startMs, result: result?.slice(0, 5000) ?? null, error,
+    });
+
+  try {
+    const reminders = (await due.takeDueReminders?.()) ?? [];
+    if (reminders.length > 0) {
+      // One entry however many there are: after a long pause a pile of old
+      // reminders must not push every other run off the page.
+      const text = reminders.map(r => `${r.message} (due ${new Date(r.dueAt).toLocaleString()})`).join("\n");
+      console.log(`Reminder: ${text}`);
+      record("reminder", reminders.length === 1 ? reminders[0].message : `${reminders.length} reminders due`, "", Date.now(), text);
+    }
+  } catch (err: any) {
+    console.error(`Reminder check failed: ${err.message}`);
+  }
+
+  let dueJobs: any[] = [];
+  try {
+    dueJobs = (await due.checkDueJobs?.()) ?? [];
+  } catch (err: any) {
+    console.error(`Cron check failed: ${err.message}`);
+  }
+  for (const dueJob of dueJobs) {
+    const startMs = Date.now();
+    const label = `cron: ${dueJob.name}`;
+    if (dueJob.taskType === "skill_call" && dueJob.skillName) {
+      const prompt = `Run the ${dueJob.skillName} skill with these arguments: ${JSON.stringify(dueJob.skillArgs ?? {})}`;
+      try {
+        // Channel "heartbeat" is what the trading gate blocks: a scheduled
+        // job cannot trade unless HYPERLIQUID_ALLOW_AUTONOMOUS=true.
+        const msg: Message = { id: `cron-${randomUUID()}`, channel: "heartbeat", userId: "system", text: prompt, ts: Date.now() };
+        // In a session of its own, so it neither reads nor adds to your chats.
+        const result = await runAgentLoop(msg, skills, getApiKey(), { sessionId: `cron-${dueJob.id ?? dueJob.name}` });
+        console.log(`Cron "${dueJob.name}" (skill_call): ${result.final ?? "(no output)"}`);
+        record(label, "cron schedule", prompt, startMs, result.final ?? null);
+      } catch (err: any) {
+        console.error(`Cron "${dueJob.name}" failed: ${err.message}`);
+        record(label, "cron schedule", prompt, startMs, null, err.message);
+      }
+    } else if (dueJob.taskType === "message" && dueJob.message) {
+      console.log(`Cron "${dueJob.name}" (message): ${dueJob.message}`);
+      record(label, dueJob.message, "", startMs, dueJob.message);
+      onResult?.({ name: dueJob.name, cron: "cron_skill", prompt: dueJob.message }, { final: dueJob.message });
+    }
   }
 }
 
@@ -302,33 +373,12 @@ export function startHeartbeat(
   // Initial scheduling
   for (const job of jobs) scheduleJob(job);
 
-  // Wire cron_skill into heartbeat — check every 60s for due cron jobs
+  // Reminders and cron jobs set in chat are checked every 60s, whether or not
+  // any heartbeat job is enabled.
   const cronTimer = setInterval(async () => {
-    try {
-      await loadCronChecker();
-      if (!checkDueJobsFn) return;
-
-      const dueJobs = await checkDueJobsFn();
-      for (const dueJob of dueJobs) {
-        if (dueJob.taskType === "skill_call" && dueJob.skillName) {
-          const prompt = `Run the ${dueJob.skillName} skill with these arguments: ${JSON.stringify(dueJob.skillArgs ?? {})}`;
-          const msg: Message = {
-            id: `cron-${randomUUID()}`,
-            channel: "heartbeat",
-            userId: "system",
-            text: prompt,
-            ts: Date.now(),
-          };
-          const result = await runAgentLoop(msg, skills, getApiKey());
-          console.log(`Cron "${dueJob.name}" (skill_call): ${result.final ?? "(no output)"}`);
-        } else if (dueJob.taskType === "message" && dueJob.message) {
-          console.log(`Cron "${dueJob.name}" (message): ${dueJob.message}`);
-          onResult?.({ name: dueJob.name, cron: "cron_skill", prompt: dueJob.message }, { final: dueJob.message });
-        }
-      }
-    } catch (err: any) {
-      console.error(`Cron check failed: ${err.message}`);
-    }
+    await loadSkillExport(skills, "cron_skill", "checkDueJobs");
+    await loadSkillExport(skills, "reminder_skill", "takeDueReminders");
+    await runScheduledChecks(skills, getApiKey, sources, onResult);
   }, 60_000);
   cronTimer.unref();
 

@@ -78,5 +78,6 @@ skills/*/output/
 # Personal settings and persona (fresh installs copy the .example files)
 config/ollama.json
 config/cron_jobs.json
+config/reminders.json
 config/heartbeat.json
 memory/SOUL.md

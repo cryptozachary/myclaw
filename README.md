@@ -52,7 +52,7 @@ Then add your model provider's key on the **Setup** page (`/ui/setup.html`), usi
 | `ADMIN_HOST` | no | `127.0.0.1` | Bind host for the admin listener (`0.0.0.0` in the Docker image). |
 | `TRUST_PROXY` | no | `loopback` | Passed to `app.set('trust proxy', …)`. |
 | `BODY_LIMIT` | no | `1mb` | Request body cap. |
-| `RATE_LIMIT` | no | `30` | HTTP req/min per IP. |
+| `RATE_LIMIT` | no | `30` | Requests per minute per IP address, counted together over sign-in (`/api/auth/login`), the three webhooks, skill builds and the package download address (`/api/hub/packages/<name>`). Other requests are not limited. |
 | `WS_RATE_LIMIT` | no | `20` | WebSocket messages per minute per client address. Behind a reverse proxy on the same machine, the address comes from `X-Forwarded-For`; any other peer (including Docker's bridge) is counted by its own address, so clients behind it share one limit. |
 | `TELEGRAM_WEBHOOK_SECRET` | per channel | — | Required to accept `/webhook/telegram`. |
 | `DISCORD_PUBLIC_KEY` | per channel | — | Ed25519 hex; required to accept `/webhook/discord`. |
@@ -87,15 +87,25 @@ but it always tries Ollama, which needs no key. So a prompt can reach a second p
 ## Your settings and persona
 
 Wardyn's personal files are not tracked in git: `memory/SOUL.md` (the assistant's persona),
-`config/heartbeat.json` (scheduled jobs), `config/cron_jobs.json` and `config/ollama.json`.
+`config/heartbeat.json` (heartbeat jobs), `config/cron_jobs.json`, `config/reminders.json` and `config/ollama.json`.
 On first boot it copies `memory/SOUL.example.md` and `config/heartbeat.example.json` into place
-(every scheduled job starts switched off). Edit your copies freely; they stay on your machine.
+(every heartbeat job starts switched off). Edit your copies freely; they stay on your machine.
+
+## Reminders and cron jobs
+
+Reminders and cron jobs that you set in chat are checked once a minute while Wardyn is running,
+even when every heartbeat job is off. When one is due, it appears under **Recent Runs** on the
+Heartbeat page (`/ui/heartbeat.html`) and in the server's log. It is not sent to the chat you set it in.
+
+A reminder that came due while Wardyn was stopped appears after the next start. A cron run
+missed by more than an hour is skipped. A cron job that calls a skill sends a prompt to your
+model provider each time it runs.
 
 ## Important: trading
 
 The bundled Hyperliquid skill trades on the **live** exchange. With a wallet key in
 `HYPERLIQUID_PRIVATE_KEY`, it places real orders as soon as you ask in chat,
-with no separate confirmation step. Scheduled (heartbeat) jobs cannot trade unless you
+with no separate confirmation step. Scheduled jobs (heartbeat and cron) cannot trade unless you
 set `HYPERLIQUID_ALLOW_AUTONOMOUS=true`. Leave the key unset if you do not want trading.
 
 ## Auth model

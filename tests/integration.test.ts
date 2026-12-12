@@ -544,6 +544,131 @@ async function run() {
     });
   }
 
+  // ─────── reminders and cron jobs set in chat ───────
+  section("reminders and cron jobs");
+  {
+    const fsMod = await import("fs");
+    const { getDb } = await import("../src/db.js");
+    const { runScheduledChecks, startHeartbeat } = await import("../src/orchestrator/heartbeat.js");
+    const hl = await import("../skills/hyperliquid_skill/index.js");
+    // Both skills keep their file under the folder they are started from.
+    const home = process.cwd();
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "wardyn-sched-"));
+    process.chdir(tmp);
+    const cron = await import("../skills/cron_skill/index.js");
+    const reminder = await import("../skills/reminder_skill/index.js");
+    process.chdir(home);
+    const cronFile = path.join(tmp, "config", "cron_jobs.json");
+    const MIN = 60_000;
+    const runs = () => (getDb().prepare("SELECT * FROM heartbeat_triage ORDER BY id").all() as any[]);
+    const clear = () => getDb().prepare("DELETE FROM heartbeat_triage").run();
+
+    await test("a due reminder is recorded once, and the reply says where it appears", async () => {
+      const set = JSON.parse(await reminder.execute({ action: "set", message: "tea", dueIn: "1m" }));
+      assert.match(set.whereItAppears, /Recent Runs/);
+      assert.match(set.whereItAppears, /not sent to this chat/);
+      const check = (at: number) => runScheduledChecks([], () => "", { takeDueReminders: () => reminder.takeDueReminders(at) });
+      await check(Date.now());
+      assert.strictEqual(runs().length, 0);
+      await check(Date.now() + 2 * MIN);
+      await check(Date.now() + 3 * MIN);
+      assert.deepStrictEqual(runs().map(r => [r.job, r.reason]), [["reminder", "tea"]]);
+      assert.strictEqual(JSON.parse(await reminder.execute({ action: "list" })).count, 0);
+    });
+
+    await test("a pile of old reminders makes one entry that lists them all", async () => {
+      clear();
+      for (let i = 0; i < 30; i++) await reminder.execute({ action: "set", message: `old ${i}`, dueIn: "1m" });
+      await runScheduledChecks([], () => "", { takeDueReminders: () => reminder.takeDueReminders(Date.now() + 30 * 24 * 60 * MIN) });
+      assert.strictEqual(runs().length, 1);
+      assert.match(runs()[0].result, /old 0 [\s\S]*old 29 /);
+    });
+
+    await test("reminders set at the same moment as a check are all kept", async () => {
+      await Promise.all([1, 2, 3, 4, 5].flatMap(i => [
+        reminder.execute({ action: "set", message: `m${i}`, dueIn: "1h" }), reminder.takeDueReminders(),
+      ]));
+      assert.strictEqual(JSON.parse(await reminder.execute({ action: "list" })).count, 5);
+    });
+
+    await test("a cron message runs when due; a run missed by hours is skipped, not caught up", async () => {
+      clear();
+      const made = JSON.parse(await cron.execute({ action: "create", name: "ping", schedule: "0 * * * *", message: "hi" }));
+      assert.match(made.whereItAppears, /not sent to this chat/);
+      const due = new Date(made.job.nextRun).getTime();
+      const check = (at: number) => runScheduledChecks([], () => "", { checkDueJobs: () => cron.checkDueJobs(at) });
+      await check(due + MIN);
+      assert.deepStrictEqual(runs().map(r => [r.job, r.result]), [["cron: ping", "hi"]]);
+      await check(due + 9 * 60 * MIN);
+      assert.strictEqual(runs().length, 1, "the missed run did not happen");
+      const job = JSON.parse(fsMod.readFileSync(cronFile, "utf8")).jobs[0];
+      assert.strictEqual(job.runCount, 1);
+      assert.ok(job.lastMissed);
+      assert.ok(new Date(job.nextRun).getTime() > due + 9 * 60 * MIN, "and the next run is in the future");
+    });
+
+    await test("a scheduled job cannot trade unless it is allowed to, and its failure does not stop the next job", async () => {
+      clear();
+      const sent: any[] = [];
+      hl.__setSdkForTests({
+        info: { getAllMids: async () => ({ BTC: "100" }) },
+        exchange: { placeOrder: async (o: any) => { sent.push(o); return { status: "ok", response: { data: { statuses: [{ resting: { oid: 1 } }] } } }; } },
+      }, "0xstub");
+      // A stand-in model that runs exactly the tool call it is asked for.
+      const llm = http.createServer((q, r) => {
+        let b = ""; q.on("data", d => b += d); q.on("end", () => {
+          const last = JSON.parse(b).messages.at(-1);
+          const ask = String(last.content).match(/^Run the (\S+) skill with these arguments: (.*)$/);
+          const message = last.role === "user" && ask
+            ? { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: ask[1], arguments: ask[2] } }] }
+            : { role: "assistant", content: `tool said: ${last.content}` };
+          r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ choices: [{ message }] }));
+        });
+      });
+      await new Promise<void>(ok => llm.listen(0, "127.0.0.1", () => ok()));
+      const saved = { ...process.env };
+      Object.assign(process.env, { LLM_PROVIDER: "ollama", LLM_FALLBACK_ORDER: "ollama", OLLAMA_URL: `http://127.0.0.1:${(llm.address() as any).port}` });
+      delete process.env.HYPERLIQUID_ALLOW_AUTONOMOUS; delete process.env.HYPERLIQUID_CONFIRM_TRADES;
+      const skills: any[] = [{ name: "hyperliquid_skill", description: "trade", path: "", execute: hl.execute }];
+      const order = { action: "place_order", symbol: "BTC", side: "buy", size: 1, order_type: "market" };
+      const jobs = async () => [
+        { id: "t1", name: "trade", taskType: "skill_call", skillName: "hyperliquid_skill", skillArgs: order },
+        { id: "t2", name: "after", taskType: "message", message: "still here" },
+      ];
+      const quiet = console.error;
+      try {
+        await runScheduledChecks(skills, () => "ollama-local", { checkDueJobs: jobs });
+        assert.strictEqual(sent.length, 0, "nothing was sent to the exchange");
+        assert.match(runs()[0].result, /autonomous trading is disabled/);
+
+        process.env.HYPERLIQUID_ALLOW_AUTONOMOUS = "true";
+        await runScheduledChecks(skills, () => "ollama-local", { checkDueJobs: jobs });
+        assert.strictEqual(sent.length, 1, "the setting lets it trade");
+
+        clear();
+        console.error = () => {};
+        await runScheduledChecks(skills, () => { throw new Error("no key"); }, { checkDueJobs: jobs });
+        assert.deepStrictEqual(runs().map(r => [r.job, r.error, r.result]), [["cron: trade", "no key", null], ["cron: after", null, "still here"]]);
+      } finally {
+        console.error = quiet;
+        for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+        Object.assign(process.env, saved);
+        await new Promise(ok => llm.close(() => ok(null)));
+      }
+    });
+
+    await test("the server starts the minute check with no heartbeat job enabled", async () => {
+      const gateway = fsMod.readFileSync(path.join(home, "src", "Gateway.ts"), "utf8");
+      assert.match(gateway, /^const heartbeatCtrl: HeartbeatController = startHeartbeat\(/m);
+      const real = globalThis.setInterval;
+      const periods: unknown[] = [];
+      (globalThis as any).setInterval = (_fn: unknown, ms: unknown) => { periods.push(ms); return { unref() {} }; };
+      try { startHeartbeat([], [], () => "").shutdown(); } finally { globalThis.setInterval = real; }
+      assert.deepStrictEqual(periods, [60_000]);
+    });
+    fsMod.rmSync(tmp, { recursive: true, force: true });
+  }
+
   // ─────── sign-in page: where it goes afterwards ───────
   section("sign-in redirect target");
   {

@@ -45,7 +45,7 @@ export const parameters = {
     },
     price: {
       type: "number",
-      description: "Limit price. Required for limit orders. For market orders, omit or set to 0.",
+      description: "Limit price. Required for limit orders: without it the order is refused. For market orders, omit or set to 0.",
     },
     order_type: {
       type: "string",
@@ -209,6 +209,31 @@ export function parseTrigger(args: any): { triggerPx: number; tpsl: "tp" | "sl" 
 }
 
 /**
+ * Read a setting that must be one of a few words, in any letter case. Left
+ * out means `fallback`; any other value is an error, because guessing would
+ * send a different order from the one that was asked for.
+ */
+export function parseChoice<T extends string>(name: string, value: unknown, allowed: readonly T[], fallback: T): T {
+  if (value === undefined || value === null || value === "") return fallback;
+  const s = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const hit = allowed.find(a => a.toLowerCase() === s);
+  if (hit) return hit;
+  throw new Error(`${name} must be ${allowed.map(a => `"${a}"`).join(" or ")} (got ${JSON.stringify(value)}). Nothing was sent.`);
+}
+
+/** The limit price of an ordinary limit order. Missing or not a price is an error. */
+export function parseLimitPrice(price: unknown): number {
+  const px = typeof price === "string" && price.trim() === "" ? NaN : Number(price ?? NaN);
+  if (typeof price === "boolean" || !Number.isFinite(px) || px <= 0) {
+    throw new Error(
+      `A limit order needs a price above 0 (got ${JSON.stringify(price ?? null)}). ` +
+      'Give a price, or use order_type "market" to trade at the current price. Nothing was sent.'
+    );
+  }
+  return px;
+}
+
+/**
  * The exchange's own refusal, if its reply carries one: a top-level
  * `status: "err"`, or an `error` on the first per-order status. Returns null
  * when the reply holds no refusal.
@@ -239,20 +264,23 @@ async function handlePlaceOrder(args: any): Promise<string> {
   const symbol = (args.symbol ?? "").toUpperCase();
   if (!symbol) throw new Error("symbol is required for place_order");
   if (args.side === undefined || args.side === null || args.side === "") throw new Error("side (buy/sell) is required");
-  if (!args.size || args.size <= 0) throw new Error("size must be > 0");
+  if (!(Number(args.size) > 0) || !Number.isFinite(Number(args.size))) throw new Error("size must be a number > 0. Nothing was sent.");
   const side = parseSide(args.side);
   const trigger = parseTrigger(args);
+  const isMarket = parseChoice("order_type", args.order_type, ["limit", "market"], "limit") === "market";
+  const isSpot = parseChoice("market_type", args.market_type, ["perp", "spot"], "perp") === "spot";
+  const tif = parseChoice("tif", args.tif, ["Gtc", "Ioc", "Alo"], isMarket ? "Ioc" : "Gtc");
+  // A stop or take-profit runs at the market price once triggered, so only an
+  // ordinary limit order must bring its own price.
+  let limitPx = isMarket || (trigger && !args.price) ? 0 : parseLimitPrice(args.price);
 
   const { sdk, address } = await initSDK();
 
   const isBuy = side === "buy";
-  const isMarket = args.order_type === "market";
-  const isSpot = args.market_type === "spot";
   const reduceOnly = args.reduce_only ?? false;
 
   // For market orders we need to get current price and add slippage
-  let limitPx = args.price;
-  if (isMarket || !limitPx) {
+  if (!limitPx) {
     const mids = await sdk.info.getAllMids();
     const coin = isSpot ? `${symbol}-SPOT` : symbol;
     const mid = parseFloat(mids[coin] || mids[symbol] || "0");
@@ -262,8 +290,6 @@ async function handlePlaceOrder(args: any): Promise<string> {
     // Round to reasonable precision
     limitPx = parseFloat(limitPx.toPrecision(6));
   }
-
-  const tif = args.tif ?? (isMarket ? "Ioc" : "Gtc");
 
   // Build order params
   const coin = isSpot ? `${symbol}-SPOT` : `${symbol}-PERP`;
@@ -336,11 +362,12 @@ async function handlePlaceOrder(args: any): Promise<string> {
 }
 
 async function handleCancelOrder(args: any): Promise<string> {
-  const { sdk } = await initSDK();
   if (!args.order_id) throw new Error("order_id is required");
   if (!args.symbol) throw new Error("symbol is required");
+  const market = parseChoice("market_type", args.market_type, ["perp", "spot"], "perp");
+  const { sdk } = await initSDK();
 
-  const coin = args.market_type === "spot"
+  const coin = market === "spot"
     ? `${args.symbol.toUpperCase()}-SPOT`
     : `${args.symbol.toUpperCase()}-PERP`;
 
@@ -531,13 +558,13 @@ async function handlePrices(_args: any): Promise<string> {
 }
 
 async function handleSetLeverage(args: any): Promise<string> {
-  const { sdk, address } = await initSDK();
   if (!args.symbol) throw new Error("symbol is required");
   if (!args.leverage || args.leverage < 1) throw new Error("leverage must be >= 1");
+  const isCross = parseChoice("margin_mode", args.margin_mode, ["cross", "isolated"], "cross") === "cross";
+  const { sdk, address } = await initSDK();
 
   const symbol = args.symbol.toUpperCase();
   const coin = `${symbol}-PERP`;
-  const isCross = (args.margin_mode ?? "cross") === "cross";
 
   const result = await sdk.exchange.updateLeverage({
     asset: coin,
@@ -578,11 +605,11 @@ async function handleSetLeverage(args: any): Promise<string> {
 }
 
 async function handleTransfer(args: any): Promise<string> {
-  const { sdk } = await initSDK();
   if (!args.amount || args.amount <= 0) throw new Error("amount must be > 0");
   if (!args.direction) throw new Error("direction is required (spot_to_perp or perp_to_spot)");
-
-  const toPerp = args.direction === "spot_to_perp";
+  const direction = parseChoice("direction", args.direction, ["spot_to_perp", "perp_to_spot"], "spot_to_perp");
+  const toPerp = direction === "spot_to_perp";
+  const { sdk } = await initSDK();
 
   const result = await sdk.exchange.transferBetweenSpotAndPerp({
     amount: args.amount.toString(),
@@ -594,7 +621,7 @@ async function handleTransfer(args: any): Promise<string> {
   return JSON.stringify({
     ok: true,
     transferred: args.amount,
-    direction: args.direction,
+    direction,
     result,
   });
 }

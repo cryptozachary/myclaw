@@ -498,6 +498,32 @@ async function run() {
     assert.strictEqual(ok.sent[0].reduce_only, true);
   });
 
+  await test("a limit order with no usable price sends nothing", async () => {
+    for (const price of [undefined, null, 0, "", " ", -5, "abc", NaN, true]) {
+      for (const order_type of ["limit", undefined, "LIMIT"]) {
+        const r = await place({ side: "buy", price, order_type });
+        assert.match(r.out.threw, /limit order needs a price/, `${String(price)} ${order_type}`);
+        assert.strictEqual(r.sent.length, 0);
+      }
+    }
+    assert.strictEqual((await place({ side: "buy", price: "98000" })).sent[0].limit_px, 98000);
+  });
+
+  await test("order, market and time-in-force words are read in any letter case, or refused", async () => {
+    const market = (await place({ side: "buy", order_type: "MARKET", price: undefined })).sent[0];
+    assert.deepStrictEqual([market.limit_px, market.order_type], [100500, { limit: { tif: "Ioc" } }]);
+    const spot = (await place({ side: "buy", market_type: "Spot", tif: "alo" })).sent[0];
+    assert.deepStrictEqual([spot.coin, spot.order_type], ["BTC-SPOT", { limit: { tif: "Alo" } }]);
+    for (const bad of [{ order_type: "stop" }, { order_type: 1 }, { market_type: "futures" }, { tif: "day" }, { size: "lots" }]) {
+      const r = await place({ side: "buy", ...bad });
+      assert.ok(r.out.threw, JSON.stringify(bad));
+      assert.strictEqual(r.sent.length, 0, JSON.stringify(bad));
+    }
+    await assert.rejects(hl.execute({ action: "cancel_order", symbol: "BTC", order_id: 1, market_type: "futures" }), /market_type must be/);
+    await assert.rejects(hl.execute({ action: "transfer", amount: 5, direction: "to perp" }), /direction must be/);
+    await assert.rejects(hl.execute({ action: "set_leverage", symbol: "BTC", leverage: 2, margin_mode: "x" }), /margin_mode must be/);
+  });
+
   await test("an order the exchange refuses, or an unreadable reply, is not reported as ok", async () => {
     const refused = await place({ side: "buy" }, { status: "err", response: "Insufficient margin to place order." });
     assert.strictEqual(refused.out.ok, false);

@@ -22,7 +22,7 @@ export const parameters = {
   properties: {
     command: {
       type: "string",
-      description: "The command or code to execute. Runs inside the sandbox directory."
+      description: "The command or code to execute. It starts in the sandbox directory but is not confined to it."
     },
     interpreter: {
       type: "string",
@@ -198,7 +198,7 @@ function truncate(s: string, max: number): string {
 }
 
 function minimalEnv(): Record<string, string> {
-  // Minimal safe environment - no PATH leaking, no credentials
+  // Minimal environment: none of Wardyn's keys or tokens
   const env: Record<string, string> = {
     PATH: "/usr/local/bin:/usr/bin:/bin",
     LANG: "en_US.UTF-8",

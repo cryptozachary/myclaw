@@ -50,6 +50,8 @@ interface CronJob {
   lastRun: string | null;
   nextRun: string;
   runCount: number;
+  /** The last run that was skipped because Wardyn was not checking at the time. */
+  lastMissed?: string;
 }
 
 interface CronStore {
@@ -60,6 +62,12 @@ interface CronStore {
 
 const STORE_PATH = path.join(process.cwd(), "config", "cron_jobs.json");
 const MAX_JOBS = 50;
+// A run found later than this (Wardyn was stopped, or the computer asleep) is
+// skipped, not caught up: otherwise every old job would run at once on the
+// next start.
+const MISSED_AFTER_MS = 60 * 60_000;
+const WHERE_IT_APPEARS =
+  "Each run and its result are listed under Recent Runs on Wardyn's Heartbeat page (/ui/heartbeat.html) and printed in the server's log. They are not sent to this chat. Wardyn must be running; it checks once a minute, and a run missed by more than an hour is skipped.";
 const MAX_SKILL_ARGS_SIZE = 10240; // 10KB
 const MAX_NAME_LENGTH = 100;
 const MAX_MESSAGE_LENGTH = 2000;
@@ -382,6 +390,7 @@ async function handleCreate(args: any, start: number): Promise<string> {
     status: "ok",
     action: "create",
     job: { id: job.id, name: job.name, schedule: job.schedule, timezone: job.timezone, nextRun: job.nextRun },
+    whereItAppears: WHERE_IT_APPEARS,
     elapsedMs: Date.now() - start,
   });
 }
@@ -398,6 +407,7 @@ async function handleList(start: number): Promise<string> {
     lastRun: j.lastRun,
     nextRun: j.nextRun,
     runCount: j.runCount,
+    ...(j.lastMissed && { lastMissed: j.lastMissed }),
   }));
   return JSON.stringify({ status: "ok", action: "list", count: jobs.length, jobs, elapsedMs: Date.now() - start });
 }
@@ -437,22 +447,29 @@ async function handleToggle(args: any, active: boolean, start: number): Promise<
 
 async function handleCheck(start: number): Promise<string> {
   const store = await loadStore();
-  const now = new Date();
+  const now = new Date(start);
+  let changed = false;
   const due: Array<{ id: string; name: string; taskType: string; skillName?: string; skillArgs?: any; message?: string }> = [];
 
   for (const job of store.jobs) {
     if (!job.active) continue;
     if (new Date(job.nextRun).getTime() <= now.getTime()) {
-      due.push({
-        id: job.id,
-        name: job.name,
-        taskType: job.taskType,
-        ...(job.skillName && { skillName: job.skillName }),
-        ...(job.skillArgs && { skillArgs: job.skillArgs }),
-        ...(job.message && { message: job.message }),
-      });
-      job.lastRun = now.toISOString();
-      job.runCount++;
+      changed = true;
+      if (now.getTime() - new Date(job.nextRun).getTime() > MISSED_AFTER_MS) {
+        job.lastMissed = job.nextRun;
+        console.log(`Cron "${job.name}": skipped the run missed at ${job.nextRun}`);
+      } else {
+        due.push({
+          id: job.id,
+          name: job.name,
+          taskType: job.taskType,
+          ...(job.skillName && { skillName: job.skillName }),
+          ...(job.skillArgs && { skillArgs: job.skillArgs }),
+          ...(job.message && { message: job.message }),
+        });
+        job.lastRun = now.toISOString();
+        job.runCount++;
+      }
       try {
         job.nextRun = nextOccurrence(job.schedule, now, job.timezone).toISOString();
       } catch {
@@ -461,7 +478,7 @@ async function handleCheck(start: number): Promise<string> {
     }
   }
 
-  if (due.length > 0) await saveStore(store);
+  if (changed) await saveStore(store);
 
   return JSON.stringify({ status: "ok", action: "check", due, count: due.length, elapsedMs: Date.now() - start });
 }
@@ -469,13 +486,13 @@ async function handleCheck(start: number): Promise<string> {
 /* ────────────────────── exported for heartbeat integration ────────────────────── */
 
 /**
- * Called by the heartbeat system to check for due cron jobs.
+ * Called by the scheduler every minute to take the cron jobs that are due.
  * Returns an array of due job descriptors for the orchestrator to execute.
  */
-export async function checkDueJobs(): Promise<
+export async function checkDueJobs(now = Date.now()): Promise<
   Array<{ id: string; name: string; taskType: string; skillName?: string; skillArgs?: any; message?: string }>
 > {
-  const result = await withLock(() => handleCheck(Date.now()));
+  const result = await withLock(() => handleCheck(now));
   const parsed = JSON.parse(result);
   return parsed.status === "ok" ? parsed.due : [];
 }

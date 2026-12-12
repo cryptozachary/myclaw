@@ -27,6 +27,10 @@ interface Reminder {
   fired: boolean;
 }
 
+/** Told to the user when a reminder is set: it does not arrive as a chat message. */
+export const WHERE_IT_APPEARS =
+  "When it is due, the reminder is listed under Recent Runs on Wardyn's Heartbeat page (/ui/heartbeat.html) and printed in the server's log. It is not sent to this chat. Wardyn must be running; it checks once a minute.";
+
 interface ReminderStore {
   reminders: Reminder[];
 }
@@ -42,6 +46,32 @@ async function loadStore(): Promise<ReminderStore> {
   } catch {
     return { reminders: [] };
   }
+}
+
+// The minute-by-minute check and a chat can touch the file at the same time;
+// one change is finished before the next starts.
+let storeLock: Promise<unknown> = Promise.resolve();
+
+function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = storeLock.then(fn, fn);
+  storeLock = run.catch(() => {});
+  return run;
+}
+
+/**
+ * Take the reminders that are due: each is returned once and marked as fired.
+ * Wardyn's scheduler calls this every minute.
+ */
+export function takeDueReminders(now = Date.now()): Promise<{ id: string; message: string; dueAt: string }[]> {
+  return withLock(async () => {
+    const store = await loadStore();
+    const due = store.reminders.filter((r) => !r.fired && new Date(r.dueAt).getTime() <= now);
+    for (const r of due) r.fired = true;
+    // Drop fired reminders a day after they were due.
+    const kept = store.reminders.filter((r) => !r.fired || new Date(r.dueAt).getTime() > now - 86400000);
+    if (due.length > 0 || kept.length !== store.reminders.length) await saveStore({ reminders: kept });
+    return due.map((r) => ({ id: r.id, message: r.message, dueAt: r.dueAt }));
+  });
 }
 
 async function saveStore(store: ReminderStore): Promise<void> {
@@ -107,9 +137,11 @@ export async function execute(args: any): Promise<string> {
         fired: false,
       };
 
-      const store = await loadStore();
-      store.reminders.push(reminder);
-      await saveStore(store);
+      await withLock(async () => {
+        const store = await loadStore();
+        store.reminders.push(reminder);
+        await saveStore(store);
+      });
 
       return JSON.stringify({
         status: "ok",
@@ -118,6 +150,7 @@ export async function execute(args: any): Promise<string> {
         message: reminder.message,
         dueAt: reminder.dueAt,
         dueIn: formatDuration(ms),
+        whereItAppears: WHERE_IT_APPEARS,
       });
     }
 
@@ -138,39 +171,18 @@ export async function execute(args: any): Promise<string> {
     case "delete": {
       const { id } = args;
       if (!id) return JSON.stringify({ status: "error", error: "id is required for delete" });
-      const store = await loadStore();
-      const idx = store.reminders.findIndex((r) => r.id === id);
-      if (idx < 0) return JSON.stringify({ status: "error", error: `Reminder ${id} not found` });
-      store.reminders.splice(idx, 1);
-      await saveStore(store);
-      return JSON.stringify({ status: "ok", action: "delete", id });
+      return withLock(async () => {
+        const store = await loadStore();
+        const idx = store.reminders.findIndex((r) => r.id === id);
+        if (idx < 0) return JSON.stringify({ status: "error", error: `Reminder ${id} not found` });
+        store.reminders.splice(idx, 1);
+        await saveStore(store);
+        return JSON.stringify({ status: "ok", action: "delete", id });
+      });
     }
 
     case "check": {
-      // Return all due (unfired) reminders and mark them as fired
-      const store = await loadStore();
-      const now = Date.now();
-      const due: Reminder[] = [];
-      for (const r of store.reminders) {
-        if (!r.fired && new Date(r.dueAt).getTime() <= now) {
-          r.fired = true;
-          due.push(r);
-        }
-      }
-      if (due.length > 0) await saveStore(store);
-
-      // Also clean up old fired reminders (older than 24h)
-      const cutoff = now - 86400000;
-      store.reminders = store.reminders.filter(
-        (r) => !r.fired || new Date(r.dueAt).getTime() > cutoff,
-      );
-      await saveStore(store);
-
-      return JSON.stringify({
-        status: "ok",
-        action: "check",
-        due: due.map((r) => ({ id: r.id, message: r.message, dueAt: r.dueAt })),
-      });
+      return JSON.stringify({ status: "ok", action: "check", due: await takeDueReminders() });
     }
 
     default:

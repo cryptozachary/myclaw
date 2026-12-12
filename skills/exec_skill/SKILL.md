@@ -1,1 +1,2 @@
-Execute shell commands or code snippets in a sandboxed environment. Supports bash, sh, node, and python interpreters. All commands run inside the sandbox/ directory with a 15-second timeout. Dangerous commands are blocked by SafetySpine.
+Execute shell commands or code snippets. Supports bash, sh, node, and python interpreters (no bash or sh on Windows). Commands start in the sandbox/ directory with a 15-second timeout, without Wardyn's environment, so its keys and tokens are not visible to them.
+Security: A text filter refuses common dangerous commands. This is a filter, not an isolation boundary: the process runs as the same operating-system user as Wardyn, and code can still read and change files outside sandbox/ or use the network. Do not run code you do not trust.

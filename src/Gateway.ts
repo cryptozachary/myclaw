@@ -967,11 +967,7 @@ app.post("/api/heartbeat/jobs", requireAuth, (req, res) => {
     const job = createJob({ name, cron, prompt, enabled, mode, scanWindowMs });
     // Hot-reload: add to running scheduler
     if (job.enabled !== false) {
-      if (!heartbeatCtrl) {
-        heartbeatCtrl = startHeartbeat([job], skills, () => getProviderKey());
-      } else {
-        heartbeatCtrl.addJob(job);
-      }
+      heartbeatCtrl.addJob(job);
     }
     res.status(201).json({ ok: true, job });
   } catch (err: any) {
@@ -985,14 +981,10 @@ app.put("/api/heartbeat/jobs/:name", requireAuth, (req, res) => {
   if (!updated) return res.status(404).json({ ok: false, error: "Job not found" });
 
   // Hot-reload: update the running scheduler
-  if (heartbeatCtrl) {
-    if (updated.enabled === false) {
-      heartbeatCtrl.removeJob(updated.name);
-    } else {
-      heartbeatCtrl.addJob(updated);
-    }
-  } else if (updated.enabled !== false) {
-    heartbeatCtrl = startHeartbeat([updated], skills, () => getProviderKey());
+  if (updated.enabled === false) {
+    heartbeatCtrl.removeJob(updated.name);
+  } else {
+    heartbeatCtrl.addJob(updated);
   }
   res.json({ ok: true, job: updated });
 });
@@ -1000,15 +992,12 @@ app.put("/api/heartbeat/jobs/:name", requireAuth, (req, res) => {
 app.delete("/api/heartbeat/jobs/:name", requireAuth, (req, res) => {
   const name = req.params.name;
   if (!deleteJob(name)) return res.status(404).json({ ok: false, error: "Job not found" });
-  heartbeatCtrl?.removeJob(name);
+  heartbeatCtrl.removeJob(name);
   res.json({ ok: true });
 });
 
 app.post("/api/heartbeat/jobs/:name/trigger", requireAuth, async (req, res) => {
   const name = req.params.name;
-  if (!heartbeatCtrl) {
-    return res.status(400).json({ ok: false, error: "Heartbeat scheduler not running" });
-  }
   try {
     const result = await heartbeatCtrl.triggerJob(name);
     res.json({ ok: true, result: result?.final ?? null });
@@ -1023,14 +1012,7 @@ app.get("/api/heartbeat/health", requireAuth, (_req, res) => {
 });
 
 app.post("/api/heartbeat/reload", requireAuth, (_req, res) => {
-  if (heartbeatCtrl) {
-    heartbeatCtrl.reloadAll();
-  } else {
-    const jobs = loadHeartbeatConfig();
-    if (jobs.length > 0) {
-      heartbeatCtrl = startHeartbeat(jobs, skills, () => getProviderKey());
-    }
-  }
+  heartbeatCtrl.reloadAll();
   const jobs = listJobs(true);
   res.json({ ok: true, message: `Reloaded ${jobs.length} enabled job(s)`, jobs });
 });
@@ -1203,10 +1185,9 @@ seedFromExample(paths.config("heartbeat.json"), path.join(paths.appRoot, "config
 
 const seeded = seedFromJson();
 const heartbeatJobs = loadHeartbeatConfig();
-let heartbeatCtrl: HeartbeatController | null = null;
-if (heartbeatJobs.length > 0) {
-  heartbeatCtrl = startHeartbeat(heartbeatJobs, skills, () => getProviderKey());
-}
+// Always started: it also runs the reminders and cron jobs set in chat, which
+// must work on an install where every heartbeat job is off.
+const heartbeatCtrl: HeartbeatController = startHeartbeat(heartbeatJobs, skills, () => getProviderKey());
 
 // Start Discord gateway bot
 startDiscordBot(skills, () => getProviderKey());
